@@ -247,6 +247,12 @@ test('safety and broadcast projections strip prohibited canonical fields', () =>
   assert.doesNotMatch(broadcast.safeSummary, /secret/);
   assert.equal(safety.category, 'safety');
   assert.equal(safety.safeSummary, 'Safety event');
+  const project = notificationDeliveryStatus => buildSafetyAttentionProjection({
+    eventId: 'event-1', tourId: 'TOUR_1', alert: { status: 'pending', notificationDeliveryStatus },
+  });
+  assert.equal(project('no_recipients').notificationDeliveryStatus, 'no_recipients');
+  assert.equal(project('secret-token').notificationDeliveryStatus, undefined);
+  assert.equal(buildSafetyAttentionProjection({ eventId: 'event-1', tourId: 'TOUR_1', alert: null }), null);
   assert.equal(broadcast.safeSummary, 'Tour broadcast');
   assert.equal(broadcast.source, 'unknown');
   assert.equal(buildSafetyAttentionProjection({ eventId: 'event-1', tourId: 'TOUR_1', alert: { status: 'resolved' } }), null);

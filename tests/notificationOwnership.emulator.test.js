@@ -2,7 +2,7 @@
 
 const { test, assert, acquireAppSessionLock, releaseAppSessionLock, cleanupAppSession,
   updateNotificationDevice, deleteNotificationAccountState, createNotificationPublisher,
-  db, uid, token, clock, read, deferred, cold, issue, registration, register, state, advanceTime,
+  db, uid, token, clock, read, deferred, cold, issue, issuePassenger, registration, register, state, advanceTime,
 } = require('./helpers/notificationOwnershipFixture');
 
 for (const scenario of [
@@ -112,6 +112,29 @@ test('logged-out marketing works but signed-in registration requires the exact c
   assert.equal(device.marketingEligible, true);
   assert.equal((await read(`app_sessions/${uid}`)).sessionRevision, session.sessionRevision);
 });
+
+for (const role of ['passenger', 'driver']) {
+  test(`${role} onboarding after an initial denial enables the same session and saves exact consent`, async () => {
+    const session = role === 'passenger' ? await issuePassenger() : await issue(db, true);
+    await register(session, db, { permissionState: 'denied', pushToken: null, marketingPreferences: {} });
+    const saved = await register(session, db, { action: 'preferences', operationalEligible: true });
+    assert.equal(saved.body.device.operationalEligible, true);
+    const activated = await state();
+    assert.equal(activated.device.authoritySessionId, session.sessionId);
+    assert.equal(activated.device.operationalSessionId, session.sessionId);
+    assert.equal(activated.session.sessionRevision, session.sessionRevision);
+    assert.equal(activated.consent.marketingPreferences.day_trips, true);
+    assert.equal(activated.audience.v1.day_trips[uid].registrationRevision, activated.device.registrationRevision);
+    const withdrawn = await register(session, db, {
+      action: 'preferences', operationalEligible: true, marketingPreferences: { day_trips: false },
+    });
+    assert.equal(withdrawn.body.device.marketingEligible, false);
+    assert.equal(withdrawn.body.device.operationalEligible, true);
+    const after = await state();
+    assert.equal(after.consent.marketingPreferences.day_trips, false);
+    assert.equal(after.audience?.v1?.day_trips?.[uid], undefined);
+  });
+}
 
 test('unowned legacy marketing survives full cleanup because snapshot equality is not ownership', async () => {
   const session = await issue();

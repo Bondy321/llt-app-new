@@ -9,6 +9,8 @@ const { log } = require('../../infrastructure/logging/safeLogger');
 const { verifyAdminBroadcast } = require('./adminBroadcastAuthorization');
 const { isAdminBroadcast } = require('./notificationDelivery');
 const { validateMessageData } = require('./notificationPolicy');
+const { sourceTimeMs } = require('./notificationSourceHandoff');
+const { syncNotificationSourceStatus } = require('./notificationSourceStatus');
 const { enqueueNotificationJob } = require('./notificationJobs');
 const {
   buildChatNotificationJob,
@@ -52,16 +54,15 @@ const enqueueChatEvent = async (event, internal = false, {
     return { skipped: true, reason: 'BROADCAST_SOURCE_OWNS_ACTIVATION' };
   }
   const tourName = (await db.ref(`tours/${tourId}/name`).once('value')).val() || 'Tour Chat';
+  const eventMs = sourceTimeMs(event, messageData.timestamp, nowMs);
   const job = internal
-    ? buildInternalChatNotificationJob({ tourId, messageId, messageData, tourName, nowMs })
-    : buildChatNotificationJob({ tourId, messageId, messageData, tourName, isAdmin, nowMs });
+    ? buildInternalChatNotificationJob({ tourId, messageId, messageData, tourName, nowMs: eventMs })
+    : buildChatNotificationJob({ tourId, messageId, messageData, tourName, isAdmin, nowMs: eventMs });
   const result = await enqueueJob({ db, job });
   if (isAdmin && messageData.broadcastId) {
-    await db.ref(`broadcasts/${tourId}/${messageData.broadcastId}`).update({
-      deliveryStatus: 'queued',
-      deliveryJobId: result.jobId,
-      deliveryUpdatedAtMs: nowMs,
-    });
+    await syncNotificationSourceStatus(db, {
+      ...result.job, navigation: { ...result.job.navigation, messageId: messageData.broadcastId },
+    }, nowMs);
   }
   log.info('Notification source enqueued durable chat job', {
     jobId: result.jobId,

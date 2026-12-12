@@ -2,6 +2,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
+const { selectSnapshotPage } = require('../src/infrastructure/database/rtdbQueryOrder');
 const { Expo } = require('expo-server-sdk');
 
 const DEFAULT_PAGE_SIZE = 100;
@@ -54,6 +55,7 @@ const buildNotificationDeviceProjection = ({ authUid, profile, session, nowMs })
   return {
     device: {
       schemaVersion: 1,
+      registrationRevision: 1,
       authUid,
       pushToken,
       tokenHash: pushToken ? createHash('sha256').update(pushToken).digest('hex') : null,
@@ -63,6 +65,8 @@ const buildNotificationDeviceProjection = ({ authUid, profile, session, nowMs })
       permissionCanAskAgain: profile?.pushPermissionCanAskAgain === true,
       operationalEligible,
       operationalTourId: operationalEligible ? session.tourId : null,
+      operationalSessionId: operationalEligible ? session.sessionId || null : null,
+      operationalSessionRevision: operationalEligible ? session.sessionRevision || null : null,
       marketingEligible,
       marketingPreferences,
       marketingConsentVersion: 1,
@@ -75,6 +79,7 @@ const buildNotificationDeviceProjection = ({ authUid, profile, session, nowMs })
     },
     consent: {
       schemaVersion: 1,
+      registrationRevision: 1,
       authUid,
       marketingPreferences,
       consentVersion: 1,
@@ -88,12 +93,8 @@ const readUserPage = async ({ db, afterUid, pageSize }) => {
   let query = db.ref('users').orderByKey();
   if (afterUid) query = query.startAfter(afterUid);
   const snapshot = await query.limitToFirst(pageSize + 1).once('value');
-  const entries = Object.entries(snapshot.val() || {}).sort(([left], [right]) => left.localeCompare(right));
-  const selected = entries.slice(0, pageSize);
-  return {
-    entries: selected,
-    nextCursor: entries.length > pageSize && selected.length ? selected.at(-1)[0] : null,
-  };
+  const page = selectSnapshotPage(snapshot, pageSize);
+  return { entries: page.entries, nextCursor: page.hasMore ? page.lastKey : null };
 };
 
 const migratePage = async ({ db, entries, apply, nowMs }) => {
@@ -105,13 +106,16 @@ const migratePage = async ({ db, entries, apply, nowMs }) => {
     const session = (await db.ref(`app_sessions/${authUid}`).once('value')).val();
     const projection = buildNotificationDeviceProjection({ authUid, profile, session, nowMs });
     if (!apply) continue;
-    let created = false;
-    await db.ref(`notification_devices/${authUid}`).transaction((current) => {
+    const tombstone = (await db.ref(`notification_device_tombstones/${authUid}`).once('value')).val();
+    if (tombstone?.permanent === true) {
+      summary.preserved += 1;
+      continue;
+    }
+    const creation = await db.ref(`notification_devices/${authUid}`).transaction((current) => {
       if (current) return;
-      created = true;
       return projection.device;
     });
-    if (created) {
+    if (creation.committed) {
       summary.created += 1;
       await db.ref(`notification_consents/${authUid}`).transaction((current) => current || projection.consent);
     } else {

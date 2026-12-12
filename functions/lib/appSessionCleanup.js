@@ -26,6 +26,10 @@ const buildNotificationDeviceCleanupUpdates = ({
     [`${path}/operationalSessionId`]: null,
     [`${path}/operationalSessionRevision`]: null,
     [`${path}/lastEndedAppSessionId`]: session.sessionId,
+    // An operational-only mutation advances device authority without
+    // manufacturing a later marketing consent.
+    [`${path}/marketingConsentRevision`]: notificationDevice.marketingConsentRevision
+      ?? notificationDevice.registrationRevision ?? null,
     [`${path}/registrationRevision`]: registrationRevision,
     [`${path}/lastMutationAction`]: disableAllNotificationDelivery ? 'security_revoke' : 'session_cleanup',
     [`${path}/lastMutationSessionId`]: session.sessionId,

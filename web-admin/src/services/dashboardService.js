@@ -23,6 +23,7 @@ import {
   OPS_SEVERITY_WEIGHT,
   SAFETY_ATTENTION_STATUSES,
   SAFETY_SEVERITY_WEIGHT,
+  safetyPushWarning,
   SAFETY_STATUS,
   asRecord,
   cleanString,
@@ -305,6 +306,7 @@ function normalizeSafetyAlert({ id, path, source, tourIdHint, payload }) {
     role: payload?.role ? sanitizeDashboardText(payload.role, 'unknown', 40, { redactLongIdentifiers: false }) : null,
     message: sanitizeDashboardText(message, 'Safety event', 180),
     isSOS: Boolean(payload?.isSOS),
+    pushWarning: safetyPushWarning(payload?.notificationDeliveryStatus),
     timestamp: payload?.timestamp || null,
     timestampMs: timestampMs ?? 0,
     requiresAttention: SAFETY_ATTENTION_STATUSES.has(status),
@@ -317,6 +319,7 @@ function mergeSafetyAlert(existing, incoming) {
   return {
     ...existing,
     paths: [...new Set([...existing.paths, ...incoming.paths])],
+    pushWarning: incoming.pushWarning || existing.pushWarning,
     source: existing.source === 'global' || incoming.source !== 'global' ? existing.source : incoming.source,
     severity: (SAFETY_SEVERITY_WEIGHT[incoming.severity] || 0) > (SAFETY_SEVERITY_WEIGHT[existing.severity] || 0)
       ? incoming.severity

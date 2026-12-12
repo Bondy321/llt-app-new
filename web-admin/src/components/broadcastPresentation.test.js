@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  canConfirmBroadcast,
   DELIVERY_STATUS_META,
   isBroadcastJobRequeueable,
   normalizeBroadcastMessage,
@@ -7,6 +8,21 @@ import {
 } from '../features/broadcasts/components/broadcastPresentation';
 
 describe('broadcast delivery presentation', () => {
+  it('requires the exact completed unexpired preview on confirmation', () => {
+    const preview = { complete: true, previewId: 'sample', targetKey: 'tour:A', expiresAtMs: 100 };
+    const input = { preview, targetKey: 'tour:A', nowMs: 90 };
+    expect(canConfirmBroadcast(input)).toBe(true);
+    for (const invalid of [{ nowMs: 100 }, { loading: true }, { error: 'offline' },
+      { targetKey: 'tour:B' }, { preview: { ...preview, complete: false } }, { preview: null }]) {
+      expect(canConfirmBroadcast({ ...input, ...invalid })).toBe(false);
+    }
+  });
+
+  it('retains ticket and provider counts after the job is archived', () => {
+    const source = { ticketAcceptedCount: 8, receiptPendingCount: 3, providerAcceptedCount: 4, successCount: 4 };
+    expect(normalizeBroadcastMessage('T1', 'B1', source)).toMatchObject(source);
+  });
+
   it('keeps ticket acceptance distinct from provider acceptance', () => {
     expect(DELIVERY_STATUS_META.ticket_accepted.label).toMatch(/ticket/i);
     expect(DELIVERY_STATUS_META.provider_accepted.label).toMatch(/provider/i);

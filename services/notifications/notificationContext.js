@@ -6,6 +6,7 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { auth, realtimeDb } from '../../firebase';
 import logger, { maskIdentifier } from '../loggerService';
+import { guardedLocalSessionWrite } from '../localSessionWriteBoundary';
 import {
   DEFAULT_MARKETING_PREFERENCES,
 } from '../../utils/notificationCategories';
@@ -21,6 +22,7 @@ const {
 const handledNotificationResponseKeys = new Set();
 const handledNotificationResponseTimes = new Map();
 const inFlightNotificationResponseKeys = new Set();
+let foregroundContext = null;
 const MAX_HANDLED_NOTIFICATION_RESPONSES = 50;
 const HANDLED_RESPONSE_KEY = '@LLT:handled-notification-responses:v1';
 const PENDING_RESPONSE_KEY = '@LLT:pending-notification-response:v1';
@@ -41,12 +43,23 @@ const withTimeout = (promise, message, timeoutMs = NOTIFICATION_IO_TIMEOUT_MS) =
 
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-    }),
+    handleNotification: async (notification) => {
+      // Consult the live identity on arrival, including after logout or a tour transfer.
+      // Never wait for network or storage in the foreground presentation callback.
+      const context = foregroundContext?.();
+      // An urgent safety banner must not be silenced while Home is restoring.
+      // Opening its detail still waits for restoration and remote authorization.
+      const presentation = context && readNotificationData(notification).screen === 'SafetyAlertDetail'
+        ? { ...context, responseReady: true, authContextSettled: true, sessionContextSettled: true }
+        : context;
+      const show = Boolean(presentation && resolveNotificationRoute(notification, presentation).accepted);
+      return {
+        shouldShowBanner: show,
+        shouldShowList: show,
+        shouldPlaySound: show,
+        shouldSetBadge: false,
+      };
+    },
   });
 }
 
@@ -71,13 +84,15 @@ export const subscribeToNotificationResponses = ({
   }
 
   let active = true;
+  foregroundContext = getContext;
+  let volatilePending = null;
   const persistHandled = async () => {
     const cutoff = now() - HANDLED_RESPONSE_RETENTION_MS;
     const entries = [...handledNotificationResponseTimes.entries()]
       .filter(([, handledAtMs]) => handledAtMs > cutoff)
       .slice(-MAX_HANDLED_NOTIFICATION_RESPONSES)
       .map(([key, handledAtMs]) => ({ key, handledAtMs }));
-    await storage.setItem(HANDLED_RESPONSE_KEY, JSON.stringify(entries));
+    if (active) await guardedLocalSessionWrite(storage, () => storage.setItem(HANDLED_RESPONSE_KEY, JSON.stringify(entries)));
   };
   const handledReady = Promise.resolve(storage.getItem(HANDLED_RESPONSE_KEY)).then((raw) => {
     const entries = JSON.parse(raw || '[]');
@@ -95,8 +110,8 @@ export const subscribeToNotificationResponses = ({
 
   const readPending = async () => {
     try {
-      const raw = await storage.getItem(PENDING_RESPONSE_KEY);
-      const pending = JSON.parse(raw || 'null');
+      const raw = volatilePending ? null : await storage.getItem(PENDING_RESPONSE_KEY);
+      const pending = volatilePending || JSON.parse(raw || 'null');
       const expired = pending?.schemaVersion === 1
         && pending?.response
         && Number.isSafeInteger(pending.storedAtMs)
@@ -108,12 +123,13 @@ export const subscribeToNotificationResponses = ({
       }
       if (!pending || pending.schemaVersion !== 1 || !pending.response
         || !Number.isSafeInteger(pending.storedAtMs) || expired) {
-        if (raw) await storage.removeItem(PENDING_RESPONSE_KEY).catch(() => undefined);
+        volatilePending = null;
+        if (active && (raw || expired)) await storage.removeItem(PENDING_RESPONSE_KEY).catch(() => undefined);
         return null;
       }
       return pending;
     } catch (_error) {
-      await storage.removeItem(PENDING_RESPONSE_KEY).catch(() => undefined);
+      if (active && _error instanceof SyntaxError) await storage.removeItem(PENDING_RESPONSE_KEY).catch(() => undefined);
       return null;
     }
   };
@@ -123,31 +139,40 @@ export const subscribeToNotificationResponses = ({
     if (serializedData.length > MAX_PENDING_RESPONSE_DATA_LENGTH) return false;
     const responseKey = getNotificationResponseKey(response);
     const existing = await readPending();
+    if (!active || handledNotificationResponseKeys.has(responseKey)) return false;
     const compactResponse = {
       request: {
         identifier: responseKey,
         content: { data },
       },
     };
-    await storage.setItem(PENDING_RESPONSE_KEY, JSON.stringify({
+    volatilePending = {
       schemaVersion: 1,
       responseKey,
       response: compactResponse,
       storedAtMs: existing?.responseKey === responseKey ? existing.storedAtMs : now(),
-    }));
-    return true;
+    };
+    const encoded = JSON.stringify(volatilePending);
+    return guardedLocalSessionWrite(storage, () => storage.setItem(PENDING_RESPONSE_KEY, encoded));
   };
   const clearPending = async (responseKey) => {
     const pending = await readPending();
-    if (!pending || pending.responseKey === responseKey) {
+    if (active && pending?.responseKey === responseKey) {
+      volatilePending = null;
       await storage.removeItem(PENDING_RESPONSE_KEY).catch(() => undefined);
     }
   };
   const clearNativeIfMatching = async (responseKey) => {
     try {
-      const last = await Notifications.getLastNotificationResponseAsync?.();
-      if (!last || getNotificationResponseKey(last) === responseKey) {
-        await Notifications.clearLastNotificationResponseAsync?.();
+      if (!active) return;
+      if (Notifications.getLastNotificationResponse && Notifications.clearLastNotificationResponse) {
+        const last = Notifications.getLastNotificationResponse();
+        if (last && getNotificationResponseKey(last) === responseKey) Notifications.clearLastNotificationResponse();
+      } else {
+        const last = await Notifications.getLastNotificationResponseAsync?.();
+        if (active && (!last || getNotificationResponseKey(last) === responseKey)) {
+          await Notifications.clearLastNotificationResponseAsync?.();
+        }
       }
     } catch (_error) {
       // A later subscription/retry will consume a lingering handled response.
@@ -219,24 +244,57 @@ export const subscribeToNotificationResponses = ({
     }
   };
 
-  const subscription = Notifications.addNotificationResponseReceivedListener?.(handleResponse);
-  const retryPending = async () => {
-    const pending = await readPending();
-    if (pending?.response) return handleResponse(pending.response);
-    return null;
-  };
-  Promise.resolve()
-    .then(retryPending)
-    .then(() => Notifications.getLastNotificationResponseAsync?.())
-    .then(handleResponse)
-    .catch((error) => {
-      logger.warn('NotificationService', 'Cold-start notification response could not be read', {
+  // Serialize deferral with retries. A hydration render can otherwise check for a
+  // pending tap before its storage write finishes and strand it until next launch.
+  let work = handledReady;
+  const enqueue = (task) => {
+    work = work.then(() => active ? task() : null).catch((error) => {
+      logger.warn('NotificationService', 'Notification response could not be processed', {
         error: error?.message || String(error),
       });
     });
+    return work;
+  };
+  let receivedLiveResponse = false;
+  const handleFreshTap = async (response) => {
+    const pending = await readPending();
+    const key = getNotificationResponseKey(response);
+    if (pending && pending.responseKey !== key && !handledNotificationResponseKeys.has(key)) {
+      await clearPending(pending.responseKey);
+    }
+    return handleResponse(response);
+  };
+  const subscription = Notifications.addNotificationResponseReceivedListener?.((response) => {
+    receivedLiveResponse = true;
+    return enqueue(() => handleFreshTap(response));
+  });
+  const retryPending = () => enqueue(async () => {
+    const pending = await readPending();
+    return handleResponse(pending?.response);
+  });
+  enqueue(async () => {
+    let last = null;
+    try {
+      last = Notifications.getLastNotificationResponse
+        ? Notifications.getLastNotificationResponse()
+        : await Notifications.getLastNotificationResponseAsync?.();
+    } catch (_error) {
+      // A previously saved response is still usable without a native response.
+    }
+    if (receivedLiveResponse || !active) return;
+    if (last && !handledNotificationResponseKeys.has(getNotificationResponseKey(last))) {
+      // A fresh tap supersedes a deferred route from a previous launch.
+      return handleFreshTap(last);
+    }
+    if (last) await clearNativeIfMatching(getNotificationResponseKey(last));
+    const pending = await readPending();
+    if (receivedLiveResponse || !active) return;
+    return handleResponse(pending?.response);
+  });
 
   const unsubscribe = () => {
     active = false;
+    if (foregroundContext === getContext) foregroundContext = null;
     subscription?.remove?.();
   };
   unsubscribe.retryPending = retryPending;
@@ -332,14 +390,14 @@ const isGrantedNotificationPermission = (permissionResponse) => {
   }
 
   const iosPermissionStatus = permissionResponse?.ios?.status;
-  return iosPermissionStatus === Notifications.IosAuthorizationStatus?.PROVISIONAL
-    || iosPermissionStatus === Notifications.IosAuthorizationStatus?.EPHEMERAL;
+  return iosPermissionStatus != null && (iosPermissionStatus === Notifications.IosAuthorizationStatus?.PROVISIONAL
+    || iosPermissionStatus === Notifications.IosAuthorizationStatus?.EPHEMERAL);
 };
 
 const resolvePermissionState = (permissionResponse) => {
   const iosStatus = permissionResponse?.ios?.status;
-  if (iosStatus === Notifications.IosAuthorizationStatus?.PROVISIONAL) return 'provisional';
-  if (iosStatus === Notifications.IosAuthorizationStatus?.EPHEMERAL) return 'ephemeral';
+  if (iosStatus != null && iosStatus === Notifications.IosAuthorizationStatus?.PROVISIONAL) return 'provisional';
+  if (iosStatus != null && iosStatus === Notifications.IosAuthorizationStatus?.EPHEMERAL) return 'ephemeral';
   if (permissionResponse?.status === 'granted') return 'granted';
 
   const canAskAgain = permissionResponse?.canAskAgain;

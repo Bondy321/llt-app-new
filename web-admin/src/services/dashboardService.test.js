@@ -116,6 +116,17 @@ describe('dashboardService operations model', () => {
     expect(model.metrics.unassignedUpcomingTours).toBe(0);
   });
 
+  it('uses the same fixed push warning on the projection and legacy dashboards', async () => {
+    const { buildOperationsDashboardProjectionModel } = await import('./dashboardProjectionModel');
+    const alert = { status: 'pending', notificationDeliveryStatus: 'submission_unknown' };
+    const [legacy] = buildSafetyAlerts({ globalSafetyAlerts: { event: alert } });
+    const model = buildOperationsDashboardProjectionModel({ safetyAttention: { event: alert } });
+    expect(legacy.pushWarning).toMatch(/could not be confirmed/);
+    expect(model.safetyAlerts[0].pushWarning).toBe(legacy.pushWarning);
+    alert.notificationDeliveryStatus = 'user@example.com';
+    expect(buildSafetyAlerts({ globalSafetyAlerts: { event: alert } })[0].pushWarning).toBeNull();
+  });
+
   it('deduplicates safety alerts and keeps sensitive identifiers out of summaries', () => {
     const alerts = buildSafetyAlerts({
       globalSafetyAlerts: {

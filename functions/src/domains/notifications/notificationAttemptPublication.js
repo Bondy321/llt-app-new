@@ -5,6 +5,8 @@
 const { createHash } = require('node:crypto');
 const { transactExistingRecord } = require('../../infrastructure/database/existingRecordTransaction');
 const { attemptCountShape } = require('./notificationAttemptCounts');
+const { refreshNotificationJobStatus } = require('./notificationFanoutRetention');
+const { isNotificationLifecycleRetentionFenced } = require('./notificationRetentionIntegration');
 const { QUEUE_ROOTS, buildNotificationQueueKey, buildQueueEntry } = require('./notificationQueues');
 
 const ACCOUNTING_ROOT = 'notification_attempt_accounting_v2';
@@ -48,6 +50,7 @@ const publishAttemptAccounting = async (db, attempt) => {
   const shard = result.snapshot.val();
   if (!result.committed || !shard || shard.retired) throw fail('ACCOUNTING_RETIRED');
   const published = await transactExistingRecord(db.ref(`notification_jobs_v2/${attempt.jobId}`), (job) => {
+    if (job.status === 'privacy_deleted' || isNotificationLifecycleRetentionFenced(job, attempt.updatedAtMs)) return job;
     const previous = job.attemptAccounting?.[shardId];
     if (Number(previous?.revision || 0) >= shard.revision) return job;
     const counts = { ...(job.counts || {}) };
@@ -59,6 +62,7 @@ const publishAttemptAccounting = async (db, attempt) => {
     } };
   });
   if (!published.applied) throw fail('ACCOUNTING_JOB_MISSING');
+  return published.snapshot.val();
 };
 
 // The attempt is the durable publication outbox. Its former queue pointer is
@@ -70,16 +74,25 @@ const resumeAttemptPublication = async (db, attempt) => {
     await db.ref(`${QUEUE_ROOTS[attempt.queueKind]}/${attempt.queueKey}`).transaction((entry) => entry
       || buildQueueEntry(attempt.queueKind, attempt.attemptId, attempt.queueDueAtMs, attempt.queueVersion, attempt.serviceLane));
   }
-  await publishAttemptAccounting(db, attempt);
+  const job = await publishAttemptAccounting(db, attempt);
   const previous = attempt.publicationPending;
-  if (previous.queueKind && previous.queueKey && previous.queueKey !== attempt.queueKey) {
-    await db.ref(`${QUEUE_ROOTS[previous.queueKind]}/${previous.queueKey}`).set(null);
+  // The final receipt or retry can be the last durable pointer to this job.
+  // Publish its terminal status, warning and retention boundary before retiring
+  // that pointer. A crashed source write will be replayed, never resubmitted.
+  if (previous.queueKey && !attempt.queueKey && job.fanoutCompletedAtMs
+    && !job.counts?.receiptPending && !job.counts?.retrying && job.status !== 'privacy_deleted') {
+    await refreshNotificationJobStatus(db, attempt.jobId, attempt.updatedAtMs);
   }
   const finished = await transactExistingRecord(db.ref(`notification_delivery_attempts_v2/${attempt.attemptId}`), (current) => {
     if (!sameVersion(current, attempt)) return undefined;
     return { ...current, publicationPending: null };
   });
   if (!finished.applied) throw fail('ATTEMPT_VERSION_CHANGED');
+  // Keep the old pointer through the outbox-clear acknowledgement too.
+  // Once cleared, a leftover pointer is harmless stale versioned work.
+  if (previous.queueKind && previous.queueKey && previous.queueKey !== attempt.queueKey) {
+    await db.ref(`${QUEUE_ROOTS[previous.queueKind]}/${previous.queueKey}`).set(null);
+  }
   return finished.snapshot.val();
 };
 

@@ -4,6 +4,7 @@
 
 const { resumeAttemptPublication } = require('./notificationAttemptPublication');
 const { transactExistingRecord } = require('../../infrastructure/database/existingRecordTransaction');
+const { selectSnapshotPage } = require('../../infrastructure/database/rtdbQueryOrder');
 
 const { randomUUID } = require('node:crypto');
 const { onRequest } = require('firebase-functions/v2/https');
@@ -301,10 +302,20 @@ const activateNotificationJobRequeue = async ({ jobRef, job, nowMs }) => {
   };
 };
 
+const canRequeueAttempt = (oldAttempt, jobId, authUid, requeueId) => {
+  // A partially failed or expired job may still contain accepted, pending or
+  // ambiguous submissions. Only a definitive failure may start another send.
+  // Allow this exact requeue to resume after a crash at supersession.
+  const resuming = oldAttempt?.status === 'superseded' && oldAttempt.requeueId === requeueId;
+  return oldAttempt && oldAttempt.jobId === jobId && oldAttempt.recipientUid === authUid
+    && (resuming || ['ticket_rejected', 'provider_rejected'].includes(oldAttempt.status))
+    && oldAttempt.safeErrorCode !== 'RECEIPT_EXPIRED';
+};
+
 const requeueRecipient = async ({ db, job, authUid, state, requeueId, nowMs }) => {
   if (state?.requeueId === requeueId) return state.requeueOutcome || 'skipped';
   const oldAttempt = state?.attemptId ? (await db.ref(`notification_delivery_attempts_v2/${state.attemptId}`).once('value')).val() : null;
-  if (!oldAttempt || ['provider_accepted', 'submission_unknown'].includes(oldAttempt.status)) return 'skipped';
+  if (!canRequeueAttempt(oldAttempt, job.jobId, authUid, requeueId)) return 'skipped';
   const device = (await db.ref(`notification_devices/${authUid}`).once('value')).val();
   const profile = (await db.ref(`users/${authUid}`).once('value')).val() || {};
   const recipient = await evaluateAudienceCandidate({ db, job, candidate: { authUid, device, profile, source: device ? 'device' : 'legacy_user' }, nowMs });
@@ -420,15 +431,18 @@ const requeueFailedNotificationJob = async ({ db = admin.database(), jobId, nowM
   if (!lease.applied || !acquired || state.lease?.ownerId !== leaseOwner) return { success: true, complete: false, status: 'processing', requeueId: state.requeueId, requeued: state.requeued, skipped: state.skipped };
   let query = db.ref(`notification_job_recipients_v2/${jobId}`).orderByKey();
   if (state.cursor) query = query.startAfter(state.cursor);
-  const records = Object.entries((await query.limitToFirst(REQUEUE_PAGE_SIZE + 1).once('value')).val() || {}).sort(([left], [right]) => left.localeCompare(right));
-  const selected = records.slice(0, REQUEUE_PAGE_SIZE);
+  // Preserve RTDB's orderByKey order, including mixed-case and numeric keys.
+  // Locale sorting can put the 101st entry before the saved cursor and skip it.
+  const { entries: selected, hasMore, lastKey } = selectSnapshotPage(
+    await query.limitToFirst(REQUEUE_PAGE_SIZE + 1).once('value'), REQUEUE_PAGE_SIZE,
+  );
   let requeued = 0; let skipped = 0;
   for (const [authUid, recipientState] of selected) {
     const outcome = await requeueRecipient({ db, job, authUid, state: recipientState, requeueId: state.requeueId, nowMs });
     if (outcome === 'requeued') requeued += 1; else skipped += 1;
   }
-  const complete = records.length <= REQUEUE_PAGE_SIZE;
-  const cursor = complete || !selected.length ? null : selected[selected.length - 1][0];
+  const complete = !hasMore;
+  const cursor = complete ? null : lastKey;
   await transactExistingRecord(stateRef, (current) => current?.lease?.ownerId === leaseOwner
     ? { ...current, cursor, status: complete ? 'complete' : 'processing', requeued: Number(current.requeued || 0) + requeued, skipped: Number(current.skipped || 0) + skipped, lease: null, expiresAtMs: complete ? nowMs + REQUEUE_COMPLETION_RETENTION_MS : null, recoveryDueAtMs: complete ? null : nowMs, updatedAtMs: nowMs }
     : undefined);

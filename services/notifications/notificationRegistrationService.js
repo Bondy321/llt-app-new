@@ -26,10 +26,11 @@ export const primeNotificationPermissions = async ({
       return { success: true, data: unavailable };
     }
 
-    let permissionResponse = await Notifications.getPermissionsAsync();
+    let permissionResponse = await withTimeout(Notifications.getPermissionsAsync(), 'Permission lookup timeout');
 
     if (requestIfNeeded && !isGrantedNotificationPermission(permissionResponse) && permissionResponse?.canAskAgain !== false) {
-      permissionResponse = await Notifications.requestPermissionsAsync();
+      await initializeNotificationChannels();
+      permissionResponse = await withTimeout(Notifications.requestPermissionsAsync(), 'Permission request timeout', 60_000);
     }
 
     const state = resolvePermissionState(permissionResponse);
@@ -125,30 +126,21 @@ export const registerForPushNotificationsAsync = async (
       return null;
     }
 
-    // Set up Android notification channel
-    if (Platform.OS === 'android') {
-      try {
-        await initializeNotificationChannels();
-      } catch (channelError) {
-        logger.warn('NotificationService', 'Android notification channel setup failed', {
-          error: channelError?.message || String(channelError),
-        });
-        // Continue anyway, channel setup failure shouldn't block registration
-      }
-    }
+    // Do not mark registration ready when targeted channels failed to install.
+    await initializeNotificationChannels();
 
     // Reuse a permission decision already made by the caller to avoid prompting
     // or probing twice during one save/restore action.
     if (!permissionGranted) {
       let finalPermissions;
       try {
-        const existingPermissions = await Notifications.getPermissionsAsync();
+        const existingPermissions = await withTimeout(Notifications.getPermissionsAsync(), 'Permission lookup timeout');
         finalPermissions = existingPermissions;
 
         if (requestIfNeeded
           && !isGrantedNotificationPermission(existingPermissions)
           && existingPermissions?.canAskAgain !== false) {
-          finalPermissions = await Notifications.requestPermissionsAsync();
+          finalPermissions = await withTimeout(Notifications.requestPermissionsAsync(), 'Permission request timeout', 60_000);
         }
       } catch (permError) {
         logger.error('NotificationService', 'Push registration permission check failed', {
@@ -231,14 +223,14 @@ export const initializeNotificationChannels = async () => {
     ['llt_group_photos_v2', 'Group Photos', normal],
     ['llt_future_tours_v2', 'Future Tour Alerts', normal],
   ];
-  await Promise.all(channels.map(([id, name, importance]) => Notifications.setNotificationChannelAsync(id, {
+  await withTimeout(Promise.all(channels.map(([id, name, importance]) => Notifications.setNotificationChannelAsync(id, {
     name,
     importance,
     vibrationPattern: [0, 250, 250, 250],
     lightColor: '#007DC3',
     enableVibrate: true,
     showBadge: true,
-  })));
+  }))), 'Notification channel setup timeout');
 };
 
 const buildUnavailableTokenPatch = ({

@@ -1,21 +1,47 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, SafeAreaView, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { getSafetyAlertDetail } from '../services/notifications/notificationDeviceApiService';
 
 export default function SafetyAlertDetailScreen({ tourId, eventId, onBack }) {
+  // A second tap may replace the event while this route is still mounted.
+  // Never render actions for one event next to another event's summary.
+  return <SafetyDetail key={JSON.stringify([tourId, eventId])} {...{ tourId, eventId, onBack }} />;
+}
+
+function SafetyDetail({ tourId, eventId, onBack }) {
   const [state, setState] = useState({ loading: true, alert: null, actionError: null, actionLoading: false });
+  const [attempt, setAttempt] = useState(0);
+  const activeRef = useRef(false);
+  const busyRef = useRef(false);
   useEffect(() => {
     let active = true;
-    getSafetyAlertDetail({ tourId, eventId }).then((result) => active && setState((current) => ({ ...current, loading: false, alert: result.alert }))).catch(() => active && setState((current) => ({ ...current, loading: false, alert: null })));
-    return () => { active = false; };
-  }, [eventId, tourId]);
+    activeRef.current = true;
+    getSafetyAlertDetail({ tourId, eventId }).then(({ alert }) => {
+      if (!active) return;
+      if (alert?.tourId !== tourId || alert?.eventId !== eventId) throw new Error('Invalid alert');
+      setState((current) => ({ ...current, loading: false, alert }));
+    }).catch(() => active && setState((current) => ({ ...current, loading: false, alert: null })));
+    return () => { active = false; activeRef.current = false; };
+  }, [eventId, tourId, attempt]);
+  const retry = () => {
+    setState({ loading: true, alert: null, actionError: null, actionLoading: false });
+    setAttempt((value) => value + 1);
+  };
   const updateStatus = async (action) => {
+    if (!activeRef.current || busyRef.current) return;
+    busyRef.current = true;
     setState((current) => ({ ...current, actionLoading: true, actionError: null }));
     try {
       const result = await getSafetyAlertDetail({ tourId, eventId, action });
+      if (!activeRef.current) return;
+      if (result.alert?.tourId !== tourId || result.alert?.eventId !== eventId) throw new Error('Invalid alert');
       setState((current) => ({ ...current, alert: result.alert, actionLoading: false }));
     } catch (_error) {
-      setState((current) => ({ ...current, actionLoading: false, actionError: 'The alert could not be updated. Please try again.' }));
+      if (activeRef.current) setState((current) => ({ ...current, alert: null, actionLoading: false,
+        actionError: 'We could not confirm the change. Refresh the alert to check its current status.' }));
+    } finally {
+      busyRef.current = false;
     }
   };
   const confirmResolve = () => Alert.alert(
@@ -35,7 +61,6 @@ export default function SafetyAlertDetailScreen({ tourId, eventId, onBack }) {
             <Text style={{ fontSize: 24, fontWeight: '700' }}>Safety alert</Text>
             <Text style={{ marginTop: 12 }}>{state.alert.summary}</Text>
             <Text style={{ marginTop: 12 }}>Status: {state.alert.status}</Text>
-            {state.actionError ? <Text accessibilityRole="alert" style={{ color: '#B91C1C', marginTop: 12 }}>{state.actionError}</Text> : null}
             {state.alert.resolved ? <Text style={{ marginTop: 16 }}>This alert has been resolved.</Text> : (
               <View style={{ gap: 12, marginTop: 20 }}>
                 {state.alert.status !== 'acknowledged' && state.alert.status !== 'in_progress' ? (
@@ -60,7 +85,12 @@ export default function SafetyAlertDetailScreen({ tourId, eventId, onBack }) {
               </View>
             )}
           </View>
-        ) : <Text>This safety alert is unavailable or you no longer have access.</Text>}
+        ) : (
+          <View>
+            <Text accessibilityRole="alert">{state.actionError || 'This safety alert is unavailable or you no longer have access.'}</Text>
+            <TouchableOpacity accessibilityRole="button" onPress={retry}><Text>Refresh alert</Text></TouchableOpacity>
+          </View>
+        )}
       </ScrollView>
     </SafeAreaView>
   );

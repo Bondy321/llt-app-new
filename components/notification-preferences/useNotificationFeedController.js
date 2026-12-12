@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import logger from '../../services/loggerService';
+import { validateAppSession } from '../../services/appSessionService';
 import {
   acknowledgeCurrentNotices,
   acknowledgeCurrentNotice,
@@ -36,7 +37,10 @@ export default function useNotificationFeedController({
   const [stale, setStale] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
   const [busy, setBusy] = useState(false);
-  const scopeKey = `${userId || ''}:${appSession?.sessionId || ''}:${appSession?.principalId || ''}:${tourId || ''}`;
+  const session = validateAppSession(appSession);
+  const eligible = Boolean(!isOnboarding && userId && tourId && session?.tourId === tourId);
+  const isDriver = session?.principalType === 'driver';
+  const scopeKey = JSON.stringify([userId, session?.sessionId, session?.principalId, tourId, eligible]);
   const contextRef = useRef(null);
   const feedScopeRef = useRef(null);
   contextRef.current = { authUid: userId, appSession, scopeKey };
@@ -45,9 +49,7 @@ export default function useNotificationFeedController({
     feedScopeRef.current = null;
     setItems([]); setUnreadCount(0); setBusy(false);
     const isCurrent = () => mountedRef.current && contextRef.current.scopeKey === scopeKey;
-    if (isOnboarding || !tourId || !userId) {
-      setItems([]);
-      setUnreadCount(0);
+    if (!eligible) {
       setLoading(false);
       setError('');
       setStale(false);
@@ -56,23 +58,31 @@ export default function useNotificationFeedController({
 
     setLoading(true);
     setError('');
+    const timeout = setTimeout(() => {
+      if (!isCurrent() || feedScopeRef.current === scopeKey) return;
+      setLoading(false);
+      setError('Still waiting for your tour updates. Check your connection and retry.');
+    }, 12_000);
     try {
-      return subscribeToNotificationFeed({
+      const unsubscribe = subscribeToNotificationFeed({
         tourId,
         userId,
-        cacheOwnerId,
+        cacheOwnerId: appSession?.principalId || cacheOwnerId,
         readStateOwnerId: appSession?.principalId,
-        onUpdate: ({ items: nextItems, unreadCount: nextUnreadCount, stale: nextStale = false }) => {
+        onUpdate: ({ items: nextItems, stale: nextStale = false }) => {
           if (!isCurrent()) return;
+          clearTimeout(timeout);
+          const visible = nextItems.filter((item) => isDriver || item.screen !== 'DriverTourPack');
           feedScopeRef.current = scopeKey;
-          setItems(nextItems);
-          setUnreadCount(nextUnreadCount);
+          setItems(visible);
+          setUnreadCount(visible.filter((item) => !item.isRead).length);
           setLoading(false);
           setError('');
           setStale(nextStale);
         },
         onError: (feedError, recovery = {}) => {
           if (!isCurrent()) return;
+          clearTimeout(timeout);
           logger.warn('NotificationPreferences', 'Tour update feed failed', {
             error: feedError?.message || String(feedError),
           });
@@ -85,7 +95,12 @@ export default function useNotificationFeedController({
               : 'Tour updates could not be refreshed. Your alert preferences are still available below.');
         },
       });
+      return () => {
+        clearTimeout(timeout);
+        unsubscribe();
+      };
     } catch (feedError) {
+      clearTimeout(timeout);
       logger.warn('NotificationPreferences', 'Tour update feed could not start', {
         error: feedError?.message || String(feedError),
       });
@@ -93,7 +108,7 @@ export default function useNotificationFeedController({
       setError('Tour updates are temporarily unavailable.');
       return undefined;
     }
-  }, [appSession?.principalId, scopeKey, cacheOwnerId, isOnboarding, mountedRef, retryKey, tourId, userId]);
+  }, [appSession?.principalId, scopeKey, cacheOwnerId, eligible, isDriver, mountedRef, retryKey, tourId, userId]);
 
   const retry = () => {
     setLoading(true);
@@ -102,8 +117,10 @@ export default function useNotificationFeedController({
   };
 
   const open = async (item) => {
-    if (!item || feedScopeRef.current !== scopeKey) return;
-    onNavigate?.(item.screen, {
+    if (!item || !items.includes(item) || item.tourId !== tourId || feedScopeRef.current !== scopeKey
+      || contextRef.current.scopeKey !== scopeKey || !validateAppSession(contextRef.current.appSession)
+      || typeof onNavigate !== 'function') return;
+    onNavigate(item.screen, {
       tourId: item.tourId,
       noticeId: item.noticeId,
       messageId: item.messageId,
@@ -129,7 +146,7 @@ export default function useNotificationFeedController({
   };
 
   const markAllRead = async () => {
-    if (busy || unreadCount === 0 || feedScopeRef.current !== scopeKey) return;
+    if (busy || unreadCount === 0 || feedScopeRef.current !== scopeKey || contextRef.current.scopeKey !== scopeKey) return;
     setBusy(true);
     try {
       await acknowledgeCurrentNotices({
@@ -147,5 +164,7 @@ export default function useNotificationFeedController({
     }
   };
 
-  return { busy, error, formatTimestamp, items, loading, markAllRead, open, retry, stale, unreadCount };
+  const current = eligible && feedScopeRef.current === scopeKey;
+  return { busy, error, formatTimestamp, items: current ? items : [], loading,
+    markAllRead, open, retry, stale, unreadCount: current ? unreadCount : 0 };
 }

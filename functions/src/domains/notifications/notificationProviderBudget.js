@@ -30,4 +30,18 @@ const reserveProviderBudget = async ({ db, count, marketing = false, nowMs = Dat
   return { granted: Boolean(result.committed && granted), expiresAtMs: (second + 1) * 1000, retryAtMs: (second + 2) * 1000 };
 };
 
-module.exports = { PROJECT_BUDGET, MARKETING_BUDGET, reserveProviderBudget };
+// Neither denial nor a lost database acknowledgement is evidence of a send.
+// Suppress this dispatch, consume any possibly granted reservation and let the
+// normal attempt queue retry without charging an external submission.
+const admitProviderRequest = async ({ db, count, marketing, providerClock }) => {
+  const nowMs = providerClock();
+  try {
+    const budget = await reserveProviderBudget({ db, count, marketing, nowMs });
+    return { ...budget, granted: budget.granted && providerClock() < budget.expiresAtMs,
+      safeErrorCode: 'PROJECT_PROVIDER_BUDGET' };
+  } catch (_error) {
+    return { granted: false, retryAtMs: nowMs + 30_000, safeErrorCode: 'PROJECT_PROVIDER_BUDGET_UNAVAILABLE' };
+  }
+};
+
+module.exports = { PROJECT_BUDGET, MARKETING_BUDGET, admitProviderRequest, reserveProviderBudget };

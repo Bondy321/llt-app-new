@@ -381,7 +381,12 @@ test('policy-off assignment reconciles every current-generation handset and pres
   assert.equal(result.updates['users/uid-b/driverAssignedTourId'], 'TOUR_NEW');
   assert.equal(result.updates['notification_devices/uid-a/operationalTourId'], 'TOUR_NEW');
   assert.equal(result.updates['notification_devices/uid-b/operationalSessionRevision'], 5);
-  assert.equal(Object.keys(result.updates).some((path) => path.includes('marketing')), false);
+  assert.equal(result.updates['notification_devices/uid-a/marketingConsentRevision'], 5);
+  assert.equal(result.updates['notification_devices/uid-b/marketingConsentRevision'], 9);
+  assert.deepEqual(Object.keys(result.updates).filter(path => /marketing|notification_consents/u.test(path)).sort(), [
+    'notification_devices/uid-a/marketingConsentRevision',
+    'notification_devices/uid-b/marketingConsentRevision',
+  ]);
   assert.equal(Object.keys(result.updates).some((path) => path.endsWith('/pushToken')), false);
 });
 

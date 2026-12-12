@@ -502,6 +502,8 @@ export default function AppShell() {
   const handleNotificationOnboardingComplete = (...args) => runHandleNotificationOnboardingComplete({ appSessionRef, loginProjectionRef, homeScreen, navigateTo, saveNotificationOnboardingState, user }, ...args);
 
   useNotificationSessionNavigation({
+    responseReady: !initializing && !authError && logoutStatus.state === 'idle' && !loginTransition,
+    driverTourPackFeature,
     authUid: accountDeletionStatus.state === 'idle' ? user?.uid : null,
     appSession: accountDeletionStatus.state === 'idle' ? appSession : null,
     authContextSettled: !initializing, bookingId: bookingData?.id, isConnected, isDriver: isDriverSession,

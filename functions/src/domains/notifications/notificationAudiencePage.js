@@ -8,7 +8,7 @@ const { loadLegacyLibrary } = require('../../bootstrap/legacyLibrary');
 const { isValidFirebaseKey } = require('../../infrastructure/database/firebaseKey');
 const { selectSnapshotPage } = require('../../infrastructure/database/rtdbQueryOrder');
 const { isValidPushToken, userWantsTourCategoryBroadcast } = require('./notificationPolicy');
-const { getNotificationDeliveryPolicy } = require('./notificationDeliveryPolicy');
+const { getNotificationDeliveryPolicy, NOTIFICATION_TYPES } = require('./notificationDeliveryPolicy');
 const { isValidMarketingAudienceMembership } = require('./notificationMarketingAudience');
 const { verifyActiveAppSession } = loadLegacyLibrary('appSessionAccess');
 const PAGE_SIZE = 100;
@@ -88,6 +88,10 @@ const normalizeCanonicalDevice = (candidate, device, legacy) => ({
   status: readCanonicalString(device, 'status').toLowerCase(),
   permissionState: normalizePermissionState(readCanonicalString(device, 'permissionState')),
   operationalEligible: device.operationalEligible === true,
+  operationalTourId: device.operationalTourId,
+  operationalSessionId: device.operationalSessionId,
+  operationalSessionRevision: device.operationalSessionRevision,
+  authoritySessionId: device.authoritySessionId,
   marketingEligible: device.marketingEligible === true,
   marketingPreferences: device.marketingPreferences && typeof device.marketingPreferences === 'object'
     ? device.marketingPreferences
@@ -167,22 +171,56 @@ const evaluateCandidateBase = (job, authUid, device) => {
   if (job.senderAuthUid === authUid) return 'sender_excluded';
   return null;
 };
-const evaluateDriverAudience = (job, authority) => {
+const evaluateDriverAudience = async (db, job, authority, metrics) => {
   if (job.audienceType !== 'assigned_drivers') return null;
   if (authority.role !== 'driver') return 'wrong_tour';
-  return Array.isArray(job.allowedDriverIds) && job.allowedDriverIds.length && !job.allowedDriverIds.includes(authority.session?.driverId) ? 'opted_out' : null;
+  const driverId = authority.session?.driverId;
+  if (Array.isArray(job.allowedDriverIds) && !job.allowedDriverIds.includes(driverId)) return 'opted_out';
+  if (job.notificationType !== NOTIFICATION_TYPES.DRIVER_TOUR_PACK_CHANGE) return null;
+  if (!isValidFirebaseKey(driverId) || !isValidFirebaseKey(job.departureKey)) return 'wrong_tour';
+  countMetric(metrics, 'rtdbDirectReads', 3);
+  const [globalFlag, driverFlag, latest] = await Promise.all([
+    db.ref('driver_tour_pack_feature_flags/global').once('value'),
+    db.ref(`driver_tour_pack_feature_flags/drivers/${driverId}`).once('value'),
+    db.ref(`driver_tour_pack_changes/${job.departureKey}/latest/noticeId`).once('value'),
+  ]);
+  if (globalFlag.val() !== true && driverFlag.val() !== true) return 'opted_out';
+  return latest.val() && latest.val() === job.navigation?.noticeId ? null : 'superseded';
 };
+// Migrated devices may predate session binding. Once a binding exists it must
+// match the current login, even if a shared phone signs back into the same tour.
+const matchesOperationalBinding = (device, session) => {
+  if (device.authoritySessionId && device.authoritySessionId !== session.sessionId) return false;
+  if (!device.operationalSessionId && device.operationalSessionRevision == null) return true;
+  return device.operationalSessionId === session.sessionId
+    && device.operationalSessionRevision === session.sessionRevision;
+};
+const isStaleSafetyTour = (job, device) => job.audienceType === 'safety'
+  && job.audienceContract === 'indexed_v1' && device.operationalTourId !== job.tourId;
+
 const evaluateAudienceAuthority = async (db, job, authUid, profile, device, nowMs, metrics = null) => {
   if (job.audienceType === 'marketing') return device.marketingEligible && userWantsTourCategoryBroadcast({ preferences: { marketing: device.marketingPreferences } }, job.categoryKey) ? null : 'opted_out';
   if (job.audienceType === 'single_installation') return null;
   countMetric(metrics, 'authorityEvaluations');
   if (job.audienceType === 'safety' && await isOperationsAdmin(db, authUid, metrics)) return null;
+  if (isStaleSafetyTour(job, device)) return 'stale_audience_index';
   if (!device.operationalEligible) return 'inactive_operational_session';
   const authority = await resolveOperationalAuthority(db, authUid, profile, job.tourId, nowMs, metrics);
   if (!authority.allowed) return authority.reason || 'wrong_tour';
+  if (!matchesOperationalBinding(device, authority.session)) return 'inactive_operational_session';
   if (job.audienceType === 'safety' && authority.role !== 'driver') return 'wrong_tour';
   if (job.senderPrincipalId && authority.session?.principalId === job.senderPrincipalId) return 'sender_excluded';
-  return evaluateDriverAudience(job, authority);
+  return evaluateDriverAudience(db, job, authority, metrics);
+};
+
+// Only server-side session cleanup and assignment reconciliation can
+// advance device authority while leaving the consent record unchanged.
+const expectedConsentRevision = (device) => {
+  const registration = Number(device.registrationRevision);
+  if (!['session_cleanup', 'assignment_reconcile'].includes(device.lastMutationAction)
+    || device.marketingConsentRevision == null) return registration;
+  const carried = device.marketingConsentRevision;
+  return Number.isSafeInteger(carried) && carried > 0 && carried < registration ? carried : NaN;
 };
 
 const isIndexedCandidate = (candidate) => String(candidate?.source || '').startsWith('indexed_');
@@ -205,14 +243,14 @@ const loadIndexedCanonicalCandidate = async ({ db, job, candidate, metrics }) =>
   if (values.tombstone?.permanent === true) return { reason: 'device_deleted' };
   if (!values.device || typeof values.device !== 'object') return { reason: 'no_token' };
   if ((candidate.source === 'indexed_operational'
-    || (candidate.source === 'indexed_retry' && !['marketing', 'single_installation'].includes(job.audienceType)))
+    || (candidate.source === 'indexed_retry' && !['marketing', 'single_installation', 'safety'].includes(job.audienceType)))
     && values.device.operationalTourId !== job.tourId) return { reason: 'stale_audience_index' };
   if (candidate.source === 'indexed_marketing' || (candidate.source === 'indexed_retry' && job.audienceType === 'marketing')) {
     const membership = candidate.source === 'indexed_retry' ? values.membership : candidate.membership;
     const membershipRevision = Number(membership?.registrationRevision || 0);
     if (!isValidMarketingAudienceMembership(membership)
       || Number(values.device.registrationRevision || 0) !== membershipRevision
-      || Number(values.consent?.registrationRevision || 0) !== membershipRevision
+      || Number(values.consent?.registrationRevision || 0) !== expectedConsentRevision(values.device)
       || values.consent?.marketingPreferences?.[job.categoryKey] !== true) {
       return { reason: 'stale_marketing_index' };
     }
@@ -254,7 +292,7 @@ const evaluateAudienceCandidate = async ({ db = admin.database(), job, candidate
   if (authorityReason) return { eligible: false, reason: authorityReason };
 
   if (!policy.bypassesOptionalPreferences && policy.preferencePath
-    && !readBooleanPath(profile, policy.preferencePath, true)) {
+    && !readBooleanPath(profile, policy.preferencePath, job.notificationType !== NOTIFICATION_TYPES.GROUP_PHOTO)) {
     return { eligible: false, reason: 'opted_out' };
   }
 

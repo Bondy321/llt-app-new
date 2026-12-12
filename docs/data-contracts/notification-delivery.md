@@ -7,9 +7,10 @@ operating system displayed the notification.
 
 Retention operations and rollback are specified in `docs/operations/notification-retention.md`.
 
-`submission_unknown` is a terminal ambiguity: the server started a request but cannot prove whether
-Expo accepted it. It is not a rejection, a partial delivery claim, or safe evidence that retrying
-cannot duplicate a notification. Source projections report this separately as
+A terminal `submission_unknown` means either the submission response was inconclusive
+or Expo accepted the ticket but no conclusive receipt arrived within the receipt window.
+The second case preserves the accepted ticket. Neither case permits an automatic or manual
+resend. A missing or malformed receipt is checked again until that window closes. Source projections report this separately as
 `submissionUnknownCount` (or `notificationSubmissionUnknownCount` on safety/operational records),
 while rejected counts include only known ticket or receipt rejections. `completedAtMs` records the
 job's first terminal transition and source `deliveryCompletedAtMs` mirrors that stable timestamp;
@@ -49,7 +50,7 @@ messages retain the ordinary chat-owned path.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Tour announcement | `broadcasts/{tourId}/{broadcastId}` / `tour_announcement:{tourId}:{broadcastId}` | Current tour passengers and assigned drivers; active app session required | `ops.driver_updates`; sender excluded | Admin title and bounded announcement preview; no booking/customer data | `llt_tour_updates_v2`, default | Admin expiry or 24h; no collapse; tag/thread by tour | `Chat` with `tourId`, deterministic announcement `messageId`, `noticeId`; durable tour notice | `notif_v2(sha256(source))`; temporary request/receipt retry; provider outcomes or `partial`, `no_recipients`, `expired` |
 | Passenger group chat | `chats/{tourId}/messages/{messageId}` / `group_chat:{tourId}:{messageId}` | Current tour passengers and assigned drivers; active app session required | `ops.group_chat`; sender and duplicate token excluded | Sender name plus bounded text; no credentials | `llt_group_chat_v2`, default | 6h; distinct messages never collapse; tag/thread by tour | `Chat` with exact `tourId`, `messageId`, optional `noticeId`; in-app chat is fallback | Deterministic source hash; temporary retry; provider outcomes/partial/no recipients/expired |
-| Group photo | Secure schema-v2 image chat message / `group_photo:{tourId}:{messageId}:{photoId}` | Current tour passengers and assigned drivers; active app session required | `ops.group_photos`; sender and duplicate token excluded | “Shared a photo”; never contains or persists a media URL | `llt_group_photos_v2`, default | 6h; distinct photos never collapse; tag/thread by tour | `Chat` with exact message and `photoId`; chat/photo metadata fallback | Deterministic source hash; one upload/message creates at most one job; normal retry/final states |
+| Group photo | Secure schema-v2 image chat message / `group_photo:{tourId}:{messageId}:{photoId}` | Current tour passengers and assigned drivers; active app session required | `ops.group_photos` defaults off; sender and duplicate token excluded | “Shared a photo”; never contains or persists a media URL | `llt_group_photos_v2`, default | 6h; distinct photos never collapse; tag/thread by tour | `Chat` with exact message and `photoId`; chat/photo metadata fallback | Deterministic source hash; one upload/message creates at most one job; normal retry/final states |
 | Internal driver chat | `internal_chats/{tourId}/messages/{messageId}` / `internal_driver_chat:{tourId}:{messageId}` | Other coherently assigned drivers; active app session required | `ops.driver_updates`; sender excluded | Driver sender plus bounded text | `llt_driver_operations_v2`, high | 4h; distinct messages; tag/thread by tour | `Chat` with `internalDriverChat=true`, exact tour/message; internal chat fallback | Deterministic source hash; normal retry/final states |
 | Itinerary change | Semantic write to `tours/{tourId}/itinerary` / `itinerary:{tourId}:{semanticRevision}` | Current tour passengers and assigned drivers; active app session required | `ops.itinerary_changes`; no sender | Bounded summary only | `llt_tour_updates_v2`, default | 24h; latest semantic revision replaces older tour revision; tag/thread by tour | `Itinerary` with `tourId`, `noticeId`; durable tour notice | Deterministic revision job; superseded state is never sent; normal retry/final states |
 | Driver Tour Pack change | Semantic published pack revision / `driver_tour_pack:{departureKey}:{revision}` | Coherently assigned driver installations; active app session required | `ops.driver_updates`; no sender | Bounded changed-section/acknowledgement summary; no passenger or contract/service content | `llt_driver_operations_v2`, high | 12h; latest departure revision replaces older; tag/thread by departure | `DriverTourPack` with `tourId`, `departureKey`, `revision`, bounded `changedSections`; pack remains fallback | Deterministic revision job; supersession plus normal retry/final states |
@@ -61,7 +62,7 @@ messages retain the ordinary chat-owned path.
 
 ## Job and attempt invariants
 
-- Jobs are server-owned schema version 1 records and contain bounded presentation/navigation data,
+- Jobs are server-owned schema version 2 records and contain bounded presentation/navigation data,
   never raw Expo tokens, credentials, names used as identity, or incident free text.
 - One source event maps to one deterministic job ID. Repeated Function delivery is idempotent.
 - Operational delivery uses the shared current-session validator at each candidate evaluation, including retry. Retained participant/device rows cannot authorize a transferred, cancelled or withdrawn booking, revoked staff approval, a changing driver policy, an assignment transition (including a false-valued marker), or a stale single-phone claim generation. Marketing consent and operations-admin safety escalation retain their separate audience contracts.
@@ -134,10 +135,9 @@ messages retain the ordinary chat-owned path.
 ## Endpoint authentication boundary
 
 Device registration, marketing detail and safety detail endpoints require a current Firebase ID token
-and enforce self, assignment or operations-admin authority on the server. App Check enforcement and
-configuration are intentionally unchanged in this release because App Check is not currently enabled
-for the app; enabling it requires a separate coordinated mobile/server rollout rather than a partial
-notification-only change.
+and enforce self, assignment or operations-admin authority on the server. Deployed HTTP
+endpoints verify App Check. Admin preview, diagnostic and manual requeue also require the
+current operations-admin second factor.
 
 ### Device cleanup ownership
 
@@ -267,3 +267,34 @@ job or overwrite a successor worker or retention fence. A replacement queue
 pointer is published before the previous pointer is retired. Terminal jobs keep
 the previous pointer until source publication and retention scheduling succeed;
 a stale-pointer replay completes that handoff before deleting its pointer.
+
+## Notification reliability checks
+
+- The original database write determines the job lifetime and inbox timestamp. Trigger
+  replay reuses the first job's order and queue time. A delayed safety or chat trigger
+  cannot renew an expired push. Driver pack delivery rechecks the current feature grant
+  and latest notice as well as the original audience and live assignment.
+- A signed-in preference change carries the exact login and revision. A rejected or
+  ignored registration cannot produce a successful save. Device consent and tour
+  preferences remain separate writes. If only consent succeeds, the app reports a
+  partial save and offers retry. Login exposes only the marketing controls.
+- Ordinary cleanup and driver reassignment carry the original `marketingConsentRevision`
+  across device revisions. The current category index must still match the device
+  revision, and both device and consent must explicitly allow the category. A later
+  preference publication replaces the device and consent together. Security revocation
+  and permanent deletion remain ineligible.
+- Admin confirmation needs a complete unexpired preview for that target and account.
+  The server diagnostic tracks the registered app installation for the admin account.
+  The phone's local display test does not exercise the server. The safety dashboard
+  surfaces failed, incomplete and unknown push outcomes with fixed text only.
+- Cold-start responses wait for the restored account, role and feature state. A failed
+  read acknowledgement does not replay successful navigation. The inbox can expand
+  beyond the first eight updates and preserves stale data on partial read failures.
+- Install the additive session issuer rule for `marketingConsentRevision` before
+  deploying the writers. The issuer can write only a leaf named in the exact
+  session operation manifest. Ordinary clients cannot modify it.
+- Exercise acceptance, rejection and receipt loss with synthetic devices. Before a
+  live release, use a consenting test installation to verify display, background and
+  cold-start taps, permission recovery, opt-out, logout, and account switching on
+  both platforms. Re-attest the deployed retention protocol for changed worker bytes
+  as described in the retention runbook.

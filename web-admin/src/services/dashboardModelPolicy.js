@@ -6,6 +6,17 @@ export const DASHBOARD_BRANCHES = {
   broadcasts: 'broadcasts',
 };
 
+const PUSH_WARNINGS = new Map([
+  ['no_recipients', 'No eligible devices for this safety alert.'],
+  ['ticket_rejected', 'Expo rejected this safety notification.'],
+  ['provider_rejected', 'The push provider rejected this safety notification.'],
+  ['submission_unknown', 'Push delivery could not be confirmed.'],
+  ['partial', 'Some push notifications failed or could not be confirmed.'],
+  ['expired', 'The push alert expired before delivery completed.'],
+]);
+
+export const safetyPushWarning = (status) => PUSH_WARNINGS.get(status) || null;
+
 export const SAFETY_STATUS = {
   PENDING: 'pending',
   ACKNOWLEDGED: 'acknowledged',

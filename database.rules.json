@@ -2136,6 +2136,9 @@
         "operationalSessionRevision": {
           ".write": "(auth == null || auth.lltMediaPublisher !== true) && ((auth == null || auth.lltNotificationIssuer !== true) && ((auth != null && auth.lltSessionIssuer === true && root.child('app_session_authority').child(auth.uid).child('writePaths').child('notification_devices').child($authUid).child('operationalSessionRevision').val() === true)))"
         },
+        "marketingConsentRevision": {
+          ".write": "(auth == null || auth.lltMediaPublisher !== true) && ((auth == null || auth.lltNotificationIssuer !== true) && ((auth != null && auth.lltSessionIssuer === true && root.child('app_session_authority').child(auth.uid).child('writePaths').child('notification_devices').child($authUid).child('marketingConsentRevision').val() === true)))"
+        },
         "lastEndedAppSessionId": {
           ".write": "(auth == null || auth.lltMediaPublisher !== true) && ((auth == null || auth.lltNotificationIssuer !== true) && ((auth != null && auth.lltSessionIssuer === true && root.child('app_session_authority').child(auth.uid).child('writePaths').child('notification_devices').child($authUid).child('lastEndedAppSessionId').val() === true)))"
         },

@@ -248,6 +248,48 @@ test('durably retries publishing blocked permission without prompting or request
   assert.match(harness.storageWrites[0].key, /notification-registration-retry:v2:auth-1:sess-1/);
 });
 
+test('a failed permission lookup leaves the working registration intact and recovers a malformed checkpoint', async () => {
+  const permission = deferred();
+  const harness = buildCoordinator({
+    permissionPromise: permission,
+    storageValues: { '@LLT:notification-registration-retry:v2:auth-1:sess-1': '{corrupt' },
+  });
+  const pending = harness.coordinator.start(activeState());
+  permission.resolve({ success: false, error: 'unavailable' });
+  assert.equal((await pending).success, false);
+  assert.equal(harness.reconciliations.length, 0);
+  assert.equal(harness.getRegistrationCalls(), 0);
+  assert.equal(JSON.parse(harness.storageWrites[0].value).attempt, 1);
+  assert.equal(harness.timers[0].delay, 60_000);
+});
+
+test('a foreground event during registration rechecks permissions and never carries cached consent', async () => {
+  const gate = deferred();
+  const permission = { state: 'granted', granted: true };
+  const harness = buildCoordinator({ permission, reconcilePromise: gate });
+  const pending = harness.coordinator.start(activeState({ marketingPreferences: { day_trips: true } }));
+  await flush();
+  permission.state = 'blocked'; permission.granted = false;
+  harness.appStateListeners[0].handler('active');
+  gate.resolve({ success: true });
+  await pending;
+  assert.equal(harness.reconciliations.length, 2);
+  assert.equal(harness.reconciliations[1].pushToken, null);
+  assert.equal(harness.reconciliations[1].permissionState, 'blocked');
+  assert.ok(harness.reconciliations.every(input => !Object.hasOwn(input, 'marketingPreferences')));
+});
+
+test('a pending operational registration retries but a server-side revocation stops retries', async () => {
+  const harness = buildCoordinator({ reconcileImpl: async (_input, attempt) => {
+    if (attempt === 1) return { success: true, device: { operationalEligible: false } };
+    throw Object.assign(new Error('revoked'), { code: 'DEVICE_REVOKED' });
+  } });
+  assert.equal((await harness.coordinator.start(activeState())).success, false);
+  assert.equal(harness.timers.length, 1);
+  assert.equal((await harness.coordinator.reconcile()).reason, 'DEVICE_REVOKED');
+  assert.equal(harness.timers[0].cleared, true);
+});
+
 test('ignores stale permission work and immediately reconciles the replacement session', async () => {
   const permissionGate = deferred();
   const harness = buildCoordinator({ permissionPromise: permissionGate });
@@ -412,6 +454,19 @@ test('notification HTTP client retries only transient lock conflicts with the sa
       fetchFn: async () => { calls += 1; return { ok: false, status: 403, json: async () => ({ reason: 'NOT_AUTHORIZED' }) }; },
     }), { code: 'NOT_AUTHORIZED' });
     assert.equal(calls, 1);
+    for (const payload of [null, {}, { success: true, ignored: true, reason: 'STALE_APP_SESSION' },
+      { success: true, ignored: true, reason: 'STALE_DEVICE_MUTATION' }]) {
+      await assert.rejects(updateNotificationPreferences({ registrationRevision: 45 }, {
+        fetchFn: async () => ({ ok: true, status: 200, json: async () => payload }),
+      }), { code: payload?.reason || 'HTTP_200' });
+    }
+    await assert.rejects(updateNotificationPreferences({}, { expectedAuthUid: 'previous-phone' }), { code: 'IDENTITY_CHANGED' });
+    const replay = await updateNotificationPreferences({ registrationRevision: 46 }, {
+      fetchFn: async () => ({ ok: true, status: 200, json: async () => ({
+        success: true, ignored: true, reason: 'ALREADY_APPLIED',
+      }) }),
+    });
+    assert.equal(replay.success, true);
   } finally {
     delete require.cache[modulePath];
     if (oldProject === undefined) delete process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID;

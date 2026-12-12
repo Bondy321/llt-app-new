@@ -4,7 +4,8 @@
 
 const { transactExistingRecord } = require('../../infrastructure/database/existingRecordTransaction');
 
-const { reserveProviderBudget } = require('./notificationProviderBudget');
+const { admitProviderRequest } = require('./notificationProviderBudget');
+const { sameVersion } = require('./notificationAttemptPublication');
 const { randomUUID } = require('node:crypto');
 const { admin } = require('../../bootstrap/firebaseAdmin');
 const { getExpoPushClient } = require('../../infrastructure/notifications/expoPushClient');
@@ -15,7 +16,8 @@ const acquireNotificationAttemptRetryLease = async ({ attemptRef, attempt, nowMs
   const ownerId = randomUUID();
   let acquired = false;
   const lease = await transactExistingRecord(attemptRef, (current) => {
-    if (!current || current.status !== 'retrying'
+    if (!sameVersion(current, attempt) || current.status !== 'retrying' || current.publicationPending
+      || current.tokenHash !== attempt.tokenHash || current.recipientUid !== attempt.recipientUid
       || Number(current.availableAtMs || 0) > nowMs) return undefined;
     if (current.retryLease && Number(current.retryLease.expiresAtMs || 0) > nowMs) return undefined;
     acquired = true;
@@ -73,6 +75,7 @@ const createNotificationRetrySubmission = ({
     db = admin.database(), job, attemptId, attempt, recipient,
     nowMs = Date.now(), expo = getExpoPushClient(), providerClock = Date.now,
   }) => {
+    const startedAtMs = Date.now();
     const jobRef = db.ref(`notification_jobs_v2/${job.jobId}`);
     const jobFence = await acquireNotificationRetrySubmissionFence({ jobRef, observedJob: job, nowMs });
     if (!jobFence.acquired) return { success: false, reason: 'JOB_NOT_CLAIMED' };
@@ -85,7 +88,7 @@ const createNotificationRetrySubmission = ({
       } catch (_error) {
         await transitionDeliveryAttempt(db, attemptId, attempt, {
           status: 'ticket_rejected', ticketStatus: 'ticket_rejected',
-          retryable: false, safeErrorCode: 'PAYLOAD_TOO_LARGE',
+          receiptStatus: 'not_requested', retryLease: null, retryable: false, safeErrorCode: 'PAYLOAD_TOO_LARGE',
         }, nowMs);
         return { success: false, reason: 'PAYLOAD_TOO_LARGE' };
       }
@@ -97,15 +100,17 @@ const createNotificationRetrySubmission = ({
         requestStartedAtMs: nowMs,
         attemptNumber: Number(leased.attemptNumber || 0) + 1,
       }, nowMs);
-      if (!(await renewNotificationJobSubmissionFence({
-        jobRef, leaseOwnerId: jobFence.ownerId, nowMs,
-      }))) return { success: false, reason: 'JOB_LEASE_LOST' };
-      const budget = await reserveProviderBudget({ db, count: 1, marketing: job.audienceType === 'marketing', nowMs: providerClock() });
-      if (!budget.granted || providerClock() >= budget.expiresAtMs) {
+      const checkedAtMs = nowMs + Math.max(0, Date.now() - startedAtMs);
+      const renewed = Number(currentJob.expiresAtMs) > checkedAtMs
+        && await renewNotificationJobSubmissionFence({ jobRef, leaseOwnerId: jobFence.ownerId, nowMs: checkedAtMs });
+      const budget = renewed
+        ? await admitProviderRequest({ db, count: 1, marketing: job.audienceType === 'marketing', providerClock })
+        : { granted: false, retryAtMs: nowMs + 30_000, safeErrorCode: 'JOB_LEASE_LOST' };
+      if (!budget.granted) {
         await transitionDeliveryAttempt(db, attemptId, sending, { status: 'retrying', retryable: true, retryLease: null, requestStartedAtMs: null,
           attemptNumber: Number(leased.attemptNumber || 0), availableAtMs: budget.retryAtMs,
-          safeErrorCode: 'PROJECT_PROVIDER_BUDGET' }, nowMs);
-        return { success: false, reason: 'PROJECT_PROVIDER_BUDGET' };
+          safeErrorCode: budget.safeErrorCode }, nowMs);
+        return { success: false, reason: budget.safeErrorCode };
       }
       let tickets;
       try {
@@ -124,7 +129,7 @@ const createNotificationRetrySubmission = ({
         job: currentJob,
         claimed: { attemptRef, attemptId, attempt: sending },
         recipient,
-        ticket: tickets[0],
+        ticket: Array.isArray(tickets) && tickets.length === 1 ? tickets[0] : null,
         nowMs,
       });
       return { success: true };

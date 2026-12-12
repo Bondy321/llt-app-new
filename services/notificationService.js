@@ -9,6 +9,7 @@ export {
 export {
   deactivatePushToken,
   getNotificationDeviceReadiness,
+  subscribeNotificationDeviceReadiness,
   getUserPreferences,
   restorePushTokenForSession,
   saveUserPreferences,

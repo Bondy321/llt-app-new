@@ -117,7 +117,7 @@ const parseCachedFeed = (raw, {
       }
     });
     return {
-      items: buildNotificationFeed(noticeMap, readState),
+      items: buildNotificationFeed(noticeMap, readState, { tourId }),
       cachedAtMs: parsed.cachedAtMs,
     };
   } catch (_error) {
@@ -286,6 +286,8 @@ const requestNotificationReadStateMigration = async ({
 };
 
 const normalizeTourNotice = (noticeId, raw = {}) => {
+  if (!raw || typeof raw !== 'object' || typeof noticeId !== 'string'
+    || !noticeId.trim() || /[.#$/\[\]\u0000-\u001f\u007f]/u.test(noticeId)) return null;
   const createdAtMs = parseTimestampMs(raw.createdAtMs ?? raw.createdAt);
   const type = ALLOWED_TYPES.has(raw.type) ? raw.type : null;
   const screen = ALLOWED_SCREENS.has(raw.screen) ? raw.screen : null;
@@ -300,7 +302,12 @@ const normalizeTourNotice = (noticeId, raw = {}) => {
     ? raw.changedSections
     : typeof raw.changedSections === 'string' ? raw.changedSections.split(',') : [];
   const changedSections = [...new Set(changedSectionSource.map((item) => String(item).trim()).filter((item) => DRIVER_SECTIONS.has(item)))].slice(0, 13);
-  if (!noticeId || !type || !screen || !tourId || !title || !body || !Number.isFinite(createdAtMs) || (isDriverPack && (!departureKey || !revision || PII.test(title) || PII.test(body)))) {
+  if (!type || !screen || !tourId || !title || !body || !Number.isFinite(createdAtMs)
+    || !Number.isFinite(new Date(createdAtMs).getTime())
+    || (type === 'announcement' && screen !== 'Chat')
+    || (type === 'itinerary' && screen !== 'Itinerary')
+    || (isDriverPack && (type !== 'driver_tour_pack' || screen !== 'DriverTourPack'
+      || !departureKey?.endsWith(`::${tourId}`) || !revision || PII.test(title) || PII.test(body)))) {
     return null;
   }
 
@@ -326,9 +333,9 @@ const normalizeTourNotice = (noticeId, raw = {}) => {
   };
 };
 
-const buildNotificationFeed = (noticeMap = {}, readState = {}) => Object.entries(noticeMap || {})
+const buildNotificationFeed = (noticeMap = {}, readState = {}, { tourId } = {}) => Object.entries(noticeMap || {})
   .map(([noticeId, raw]) => normalizeTourNotice(noticeId, raw))
-  .filter(Boolean)
+  .filter((item) => item && (!tourId || item.tourId === tourId))
   .map((notice) => ({
     ...notice,
     readAtMs: Number.isFinite(parseTimestampMs(readState?.[notice.id]))
@@ -383,14 +390,15 @@ const subscribeToNotificationFeed = ({
   let liveEmissionCompleted = false;
   let latestItems = [];
   let hasPersistedCache = false;
+  let listenerFailure = null;
   const cacheGenerationPromise = readNotificationCacheGeneration({
     userId: safeUserId,
     storage: cacheStorage,
   });
 
   const emit = () => {
-    if (!active || !hasNotices || !hasReadState) return;
-    const items = buildNotificationFeed(noticeMap, readState);
+    if (!active || listenerFailure || !hasNotices || !hasReadState) return;
+    const items = buildNotificationFeed(noticeMap, readState, { tourId: safeTourId });
     liveEmissionCompleted = true;
     latestItems = items;
     onUpdate({
@@ -427,8 +435,11 @@ const subscribeToNotificationFeed = ({
   };
   const handleError = (error) => {
     if (!active) return;
+    // Firebase cancels a listener on error. The other half can still emit, but
+    // cannot establish freshness until both subscriptions are reattached.
+    listenerFailure = error instanceof Error ? error : new Error(String(error || 'Feed failed'));
     onError(
-      error instanceof Error ? error : new Error(String(error || 'Feed failed')),
+      listenerFailure,
       {
         items: latestItems,
         hasItems: latestItems.length > 0,
@@ -457,10 +468,8 @@ const subscribeToNotificationFeed = ({
       stale: true,
       cachedAtMs: cached.cachedAtMs,
     });
+    if (listenerFailure) handleError(listenerFailure);
   }).catch(() => {});
-
-  noticesQuery.on('value', handleNotices, handleError);
-  readRef.on('value', handleReadState, handleError);
 
   const unsubscribe = () => {
     if (!active) return;
@@ -474,6 +483,13 @@ const subscribeToNotificationFeed = ({
   const subscriptions = notificationFeedSubscriptions.get(safeUserId) || new Set();
   subscriptions.add(unsubscribe);
   notificationFeedSubscriptions.set(safeUserId, subscriptions);
+  try {
+    noticesQuery.on('value', handleNotices, handleError);
+    readRef.on('value', handleReadState, handleError);
+  } catch (error) {
+    unsubscribe();
+    throw error;
+  }
   return unsubscribe;
 };
 

@@ -29,58 +29,24 @@ const PreferenceSection = ({ title, subtitle, children, enabledCount, totalCount
   </View>
 );
 
-const PreferenceHealthCard = ({
-  opsEnabledCount,
-  opsTotal,
-  marketingEnabledCount,
-  marketingTotal,
-  isOnboarding,
-  permissionStatus,
-  deviceReadiness,
-}) => {
-  const opsRatio = opsTotal ? opsEnabledCount / opsTotal : 0;
-  const marketingRatio = marketingTotal ? marketingEnabledCount / marketingTotal : 0;
-  const overallScore = Math.round(((opsRatio * 0.7) + (marketingRatio * 0.3)) * 100);
-
-  const tone =
-    overallScore >= 80
-      ? { icon: 'star-circle', color: COLORS.successGreen, label: 'Excellent coverage' }
-      : overallScore >= 55
-        ? { icon: 'checkbox-marked-circle-outline', color: COLORS.warning, label: 'Good coverage' }
-        : { icon: 'bell-alert-outline', color: COLORS.danger, label: 'Low coverage' };
-
+const PreferenceHealthCard = ({ permissionStatus, deviceReadiness, hasTour, marketingOnly }) => {
+  const registered = permissionStatus?.granted && deviceReadiness?.tokenHealthy;
+  const operational = registered && deviceReadiness?.operationalEligible;
+  const marketing = registered && deviceReadiness?.marketingEligible;
   return (
     <View style={styles.healthCard}>
-      <View style={styles.healthHeader}>
-        <View style={styles.healthHeaderText}>
-          <Text style={styles.healthTitle}>Notification readiness</Text>
-          <Text style={styles.healthSubtitle}>
-            {isOnboarding
-              ? 'Turn on the updates you need while travelling.'
-              : 'Keep your setup tuned for timely updates.'}
-          </Text>
-          <Text style={styles.healthSubtitle}>
-            Permission: {permissionStatus?.state || 'unavailable'} · Device token: {deviceReadiness?.tokenHealthy ? 'ready' : 'not registered'}
-          </Text>
-        </View>
-        <View style={styles.healthScorePill}>
-          <Text style={styles.healthScoreText}>{overallScore}%</Text>
-        </View>
-      </View>
-
-      <View style={styles.healthProgressTrack}>
-        <View style={[styles.healthProgressFill, { width: `${overallScore}%` }]} />
-      </View>
-
-      <View style={styles.healthMetaRow}>
-        <View style={styles.healthMetaPill}>
-          <MaterialCommunityIcons name={tone.icon} size={14} color={tone.color} />
-          <Text style={[styles.healthMetaText, { color: tone.color }]}>{tone.label}</Text>
-        </View>
-        <Text style={styles.healthSummaryText}>
-          Tour alerts {opsEnabledCount}/{opsTotal} · Interests {marketingEnabledCount}/{marketingTotal}
+      <Text style={styles.healthTitle}>Notification readiness</Text>
+      <Text style={styles.healthSubtitle}>
+        {!permissionStatus?.granted ? permissionStatus?.description || 'Check device permissions.'
+          : !deviceReadiness ? 'Checking registration…'
+            : registered ? 'This phone is registered.' : 'This phone is not registered for push notifications.'}
+      </Text>
+      {!marketingOnly ? (
+        <Text style={styles.healthSubtitle}>
+          Tour alerts · {!hasTour ? 'No active tour' : operational ? 'Registered' : 'Not active'}
         </Text>
-      </View>
+      ) : null}
+      <Text style={styles.healthSubtitle}>Future tour alerts · {marketing ? 'Registered' : 'Not active'}</Text>
     </View>
   );
 };
@@ -142,6 +108,8 @@ export default function NotificationPreferencesView({
   handleTestNotification,
   hasChanges,
   isOnboarding,
+  marketingOnly,
+  hasTour,
   lastSavedAt,
   loadError,
   loadPreferences,
@@ -263,8 +231,8 @@ export default function NotificationPreferencesView({
           ]}>
             <Text style={styles.statusBannerText}>{statusBanner.message}</Text>
             {statusBanner.type === 'error' ? (
-              <TouchableOpacity style={styles.inlineActionButton} onPress={handleSave} disabled={saving}>
-                <Text style={styles.inlineActionButtonText}>{saving ? 'Retrying…' : 'Retry save'}</Text>
+              <TouchableOpacity style={styles.inlineActionButton} onPress={isOnboarding ? handleEnableNow : handleSave} disabled={saving || onboardingActionBusy}>
+                <Text style={styles.inlineActionButtonText}>{saving || onboardingActionBusy ? 'Retrying…' : 'Retry save'}</Text>
               </TouchableOpacity>
             ) : null}
           </View>
@@ -281,11 +249,8 @@ export default function NotificationPreferencesView({
         </Text>
 
         <PreferenceHealthCard
-          opsEnabledCount={opsEnabledCount}
-          opsTotal={Object.keys(defaultOpsPrefs).length}
-          marketingEnabledCount={marketingEnabledCount}
-          marketingTotal={Object.keys(defaultMarketingPrefs).length}
-          isOnboarding={isOnboarding}
+          marketingOnly={marketingOnly}
+          hasTour={hasTour}
           permissionStatus={permissionStatus}
           deviceReadiness={deviceReadiness}
         />
@@ -309,11 +274,22 @@ export default function NotificationPreferencesView({
               >
                 <Text style={styles.testButtonText}>Open device settings</Text>
               </TouchableOpacity>
+            ) : (!marketingOnly || marketingEnabledCount > 0) && (permissionStatus?.state === 'denied'
+              || !deviceReadiness?.tokenHealthy || (hasTour && !deviceReadiness?.operationalEligible)) ? (
+              <TouchableOpacity
+                style={styles.testButton}
+                onPress={handleEnableNow}
+                disabled={saving || onboardingActionBusy}
+                accessibilityRole="button"
+                accessibilityLabel="Enable notifications and save settings"
+              >
+                <Text style={styles.testButtonText}>{onboardingActionBusy ? 'Checking…' : 'Enable notifications and save settings'}</Text>
+              </TouchableOpacity>
             ) : null}
           </View>
         ) : null}
 
-        {!isOnboarding ? (
+        {!isOnboarding && !marketingOnly ? (
           <NotificationFeedCard
             items={notificationFeed}
             unreadCount={notificationUnreadCount}
@@ -327,8 +303,7 @@ export default function NotificationPreferencesView({
           />
         ) : null}
 
-        {/* SECTION 1: ON TOUR */}
-        <PreferenceSection
+        {!marketingOnly ? (<PreferenceSection
           title="While On Tour"
           subtitle="Control operational updates during active tours."
           enabledCount={opsEnabledCount}
@@ -379,12 +354,12 @@ export default function NotificationPreferencesView({
               disabled={saving || onboardingActionBusy}
             />
           ))}
-        </PreferenceSection>
+        </PreferenceSection>) : null}
 
         {/* SECTION 2: FUTURE TOURS */}
         <PreferenceSection
           title="Future Tour Interests"
-          subtitle="Choose the kinds of trips you want to hear about after this tour."
+          subtitle="Choose which trips you want to hear about on this phone."
           enabledCount={marketingEnabledCount}
           totalCount={Object.keys(defaultMarketingPrefs).length}
         >
@@ -493,7 +468,7 @@ export default function NotificationPreferencesView({
               <MaterialCommunityIcons name="content-save-check-outline" size={18} color={COLORS.white} />
               <Text style={styles.saveCardHeaderText}>Unsaved changes</Text>
             </View>
-            <Text style={styles.saveCardBody}>Review complete. Save now to apply this experience across your account.</Text>
+            <Text style={styles.saveCardBody}>Save these choices for this phone.</Text>
             <TouchableOpacity
               style={[styles.saveButton, styles.saveButtonOnGradient, saving && styles.disabledButton]}
               onPress={handleSave}

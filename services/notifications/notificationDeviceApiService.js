@@ -6,10 +6,13 @@ const endpoint = (name) => {
   return projectId ? `https://europe-west1-${projectId}.cloudfunctions.net/${name}` : null;
 };
 
-const post = async (name, input, { fetchFn = fetch, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), timeoutMs = 15000 } = {}) => {
+const post = async (name, input, { expectedAuthUid, fetchFn = fetch, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), timeoutMs = 15000 } = {}) => {
   const currentUser = auth?.currentUser;
   const capturedUid = currentUser?.uid;
   if (!capturedUid) throw Object.assign(new Error('Sign in before registering notifications.'), { code: 'AUTH_REQUIRED' });
+  if (expectedAuthUid && expectedAuthUid !== capturedUid) {
+    throw Object.assign(new Error('Notification identity changed.'), { code: 'IDENTITY_CHANGED' });
+  }
   const controller = new AbortController();
   let timer;
   const timeoutError = () => Object.assign(new Error('Notification device request timed out.'), { code: 'NOTIFICATION_REQUEST_TIMEOUT' });
@@ -49,7 +52,9 @@ const post = async (name, input, { fetchFn = fetch, wait = (ms) => new Promise((
         assertActive();
         continue;
       }
-      if (!response.ok || payload?.success === false) {
+      // Stale mutations intentionally return HTTP 200 to old clients. They are
+      // not acknowledgements of the requested settings or registration.
+      if (!response.ok || payload?.success !== true || (payload.ignored && payload.reason !== 'ALREADY_APPLIED')) {
         const error = new Error(payload?.reason || 'Notification device request failed.');
         error.code = payload?.reason || `HTTP_${response.status}`;
         throw error;

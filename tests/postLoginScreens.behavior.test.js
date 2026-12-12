@@ -5,19 +5,68 @@ const { create, act } = require('react-test-renderer');
 const nativeMocks = require('./helpers/passengerTripNativeMocks');
 require('@babel/register')({ extensions: ['.js', '.jsx'], presets: ['babel-preset-expo'], ignore: [/node_modules/], cache: false });
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const saves = [];
+const requests = [];
+let registrationPending = false;
+let permission = { state: 'denied', granted: false };
+let localAlert;
 nativeMocks.install({ resolveModule(request) {
-  if (request === 'expo-notifications') return {};
+  if (request === 'expo-notifications') return { scheduleNotificationAsync: async ({ content }) => { localAlert = content; } };
   if (request.endsWith('/services/notificationService')) return {
     getUserPreferences: async () => ({}),
-    getNotificationDeviceReadiness: async () => ({}),
-    primeNotificationPermissions: async () => ({ success: true, data: { state: 'denied' } }),
-    saveUserPreferences: async () => ({ success: true }),
+    subscribeNotificationDeviceReadiness: (_uid, receive) => { receive({ tokenHealthy: false }); return () => {}; },
+    primeNotificationPermissions: async (options) => { requests.push(options); return { success: true, data: permission }; },
+    saveUserPreferences: async (...args) => { saves.push(args); return { success: true, registrationPending }; },
   };
-  if (request === './useNotificationFeedController') return { __esModule: true, default: () => ({ items: [], unreadCount: 0 }) };
+  if (request === './useNotificationFeedController') return { __esModule: true, default: () => ({
+    items: [], unreadCount: 0, formatTimestamp: value => value,
+  }) };
   if (request.endsWith('/NotificationFeedCard')) return { __esModule: true, default: () => null };
   return undefined;
 } });
 test.after(() => nativeMocks.restore());
+test.beforeEach(() => {
+  saves.length = 0;
+  requests.length = 0;
+  permission = { state: 'denied', granted: false };
+  registrationPending = false;
+});
+
+for (const isOnboarding of [true, false]) {
+  test(`notification actions keep their session and wait for registration (onboarding=${isOnboarding})`, async () => {
+    const Screen = require('../screens/NotificationPreferencesScreen').default;
+    const View = require('../components/notification-preferences/NotificationPreferencesView').default;
+    const appSession = { sessionId: 'session', sessionRevision: 4, tourId: 'tour', authUid: 'user' };
+    const completions = [];
+    let renderer;
+    try {
+      await act(async () => { renderer = create(React.createElement(Screen, { appSession, userId: 'user', isOnboarding,
+        onComplete: result => completions.push(result) }), { unstable_strictMode: true }); });
+      const view = () => renderer.root.findByType(View);
+      assert.equal(view().props.loading, false);
+      if (!isOnboarding) {
+        await act(async () => view().props.handleSave());
+        assert.equal(requests.at(-1).requestIfNeeded, false);
+        assert.equal(saves.at(-1)[2].appSession, appSession);
+      }
+      permission = { state: 'granted', granted: true };
+      registrationPending = true;
+      await act(async () => view().props.handleEnableNow());
+      assert.equal(saves.at(-1)[2].appSession, appSession);
+      assert.equal(saves.at(-1)[2].expectedAuthUid, 'user');
+      assert.equal(requests.at(-1).requestIfNeeded, true);
+      assert.equal(completions.length, 0);
+      registrationPending = false;
+      await act(async () => view().props.handleEnableNow());
+      assert.equal(completions.length, isOnboarding ? 1 : 0);
+      if (!isOnboarding) {
+        await act(async () => view().props.handleTestNotification());
+        assert.equal(requests.at(-1).requestIfNeeded, false);
+        assert.match(localAlert.title, /local display test/i);
+      }
+    } finally { if (renderer) await act(async () => renderer.unmount()); }
+  });
+}
 
 test('tour home renders its initial loading screen before live data arrives', async () => {
   const TourHomeScreen = require('../screens/TourHomeScreen').default;

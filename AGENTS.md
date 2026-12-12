@@ -1413,6 +1413,7 @@ When changing a data contract:
 Notification reporting contract:
 
 - New jobs require `indexed_v1` audience discovery and exact current device/consent/membership revisions. Never fall back to historical profile tokens.
+- Operational session cleanup and assignment reconciliation preserve the previous marketing consent revision in `notification_devices/{uid}/marketingConsentRevision`. Only those server-owned actions may carry consent forward. Keep the exact session issuer write manifest in sync with the RTDB leaf rule. Publish the additive leaf permission before enabling the new session writers.
 - Device/consent/category publication uses an exact installation epoch and rules-mediated atomic operation; a preflight check cannot fence an already queued write.
 - Accounting retains 256 bounded shards with a fixed seven-value contribution vector and permanent retention fences. Preserve version-conditional reconciliation.
 - Stop and drain obsolete deployed consumers before activating isolated v2 writers. Preserve old delivery evidence; an empty old queue does not prove outstanding provider requests ended.

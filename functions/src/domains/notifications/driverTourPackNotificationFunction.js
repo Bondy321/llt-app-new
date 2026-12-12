@@ -7,6 +7,8 @@ const { admin } = require('../../bootstrap/firebaseAdmin');
 const { loadLegacyLibrary } = require('../../bootstrap/legacyLibrary');
 const { isValidFirebaseKey } = require('../../infrastructure/database/firebaseKey');
 const { log } = require('../../infrastructure/logging/safeLogger');
+const { sourceTimeMs } = require('./notificationSourceHandoff');
+const { syncNotificationSourceStatus } = require('./notificationSourceStatus');
 const { enqueueNotificationJob } = require('./notificationJobs');
 const { buildDriverTourPackNotificationJob } = require('./notificationProducerJobs');
 const { buildTourNotificationRecord } = require('./notificationState');
@@ -30,7 +32,7 @@ const enqueueDriverTourPackEvent = async (event) => {
   const beforePack = event.data?.before?.val?.() || null;
   const afterPack = event.data?.after?.val?.() || null;
   if (!isValidFirebaseKey(departureKey) || afterPack?.departureKey !== departureKey) return null;
-  const nowMs = Date.now();
+  const nowMs = sourceTimeMs(event, afterPack.updatedAtMs);
   const sourceEventId = String(event.id || '').slice(0, 500);
   const change = summarizeDriverTourPackChange(beforePack, afterPack, { eventId: event.id, createdAtMs: nowMs });
   if (!change) return null;
@@ -64,9 +66,7 @@ const enqueueDriverTourPackEvent = async (event) => {
   if (persisted.snapshot.val()?.noticeId !== notice.noticeId) return { status: 'superseded' };
   if (!globalEnabled && enabledDriverIds.length === 0) return { status: 'feature_disabled' };
   const result = await enqueueDriverPackJob({ departureKey, afterPack, change, notice, sourceEventId, globalEnabled, enabledDriverIds, nowMs });
-  await changeRef.transaction((current) => current?.noticeId === notice.noticeId
-    ? { ...current, deliveryJobId: result.jobId, notificationStatus: result.job.status, notificationUpdatedAtMs: nowMs }
-    : current);
+  await syncNotificationSourceStatus(admin.database(), result.job);
   log.info('Notification source enqueued Driver Tour Pack job', {
     departureKey, revision: afterPack.revision, jobId: result.jobId, created: result.created,
   });

@@ -61,8 +61,8 @@ const RETENTION_ENGINE_PROTOCOL_MANIFEST = Object.freeze({
   }),
   rules: Object.freeze({
     revision: 'notification-retention-private-indexes-v2',
-    artifactDigest: "e9e4ab8ac500751e5540e2fd50c1eead310fb32722d3c2baadee1939868fd0d4",
-    semanticArtifactDigest: "c2d6714f6c10e285a462e258e282614568dbd7ca4a2476f380f5d4b552dc87f7",
+    artifactDigest: "e6bbf880403d8925725482c9c73070150dfc32f3954e61217ce2ad449906fd05",
+    semanticArtifactDigest: "139e834ebcf8f6bcd54ac5cd93c5349edef2ea9dd79dc166c206d1e00bdffd4b",
     privateRoots: Object.freeze(['notification_retention/v2', 'notification_retention_rollout/v2']),
     indexes: Object.freeze({
       notification_delivery_attempts_v2: Object.freeze(['jobId', 'retentionDueAtMs', 'updatedAtMs']),

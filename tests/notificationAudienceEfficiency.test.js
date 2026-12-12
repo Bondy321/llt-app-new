@@ -404,6 +404,19 @@ test('driver delivery rereads current policy generation and exact assignment aut
   const candidate = { authUid, source: 'indexed_operational', index: device };
   assert.equal((await evaluateAudienceCandidate({ db, job, candidate, nowMs })).eligible, true);
 
+  const packJob = { ...job, notificationType: 'driver_tour_pack_change', departureKey: 'dep',
+    navigation: { noticeId: 'pack-event' }, audienceContract: 'indexed_v1' };
+  db.data.driver_tour_pack_feature_flags = { testflight: true, drivers: { [driverId]: true } };
+  db.data.driver_tour_pack_changes = { dep: { latest: { noticeId: 'pack-event' } } };
+  const checkPack = () => evaluateAudienceCandidate({ db, job: packJob, candidate: { authUid }, nowMs });
+  assert.equal((await checkPack()).eligible, true);
+  db.data.driver_tour_pack_feature_flags.drivers[driverId] = false;
+  assert.equal((await checkPack()).reason, 'opted_out');
+  db.data.driver_tour_pack_feature_flags.global = true;
+  assert.equal((await checkPack()).eligible, true);
+  db.data.driver_tour_pack_changes.dep.latest.noticeId = 'next-pack';
+  assert.equal((await checkPack()).reason, 'superseded');
+
   db.data.driver_login_policy.v1 = {
     schemaVersion: 1, enforceSingleDevice: true, generation: 4, revision: 2, updatedAtMs: nowMs + 1,
   };

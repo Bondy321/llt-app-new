@@ -98,6 +98,62 @@ test('internal driver chat notification opens the exact internal thread message'
   assert.equal(route.params.isDriver, true);
 });
 
+test('driver alerts honour role and feature hydration and session expiration at tap time', () => {
+  const context = { activeTourId: 'TOUR_1', isDriver: false };
+  const internal = { data: { screen: 'Chat', tourId: 'TOUR_1', messageId: 'msg1', internalDriverChat: true } };
+  assert.equal(resolveNotificationRoute(internal, context).reason, 'DRIVER_ONLY');
+  assert.equal(resolveNotificationRoute(internal, { ...context, roleContextSettled: false }).disposition,
+    NOTIFICATION_RESPONSE_DISPOSITIONS.TRANSIENTLY_DEFERRED);
+  context.isDriver = true;
+  context.appSession = { expiresAtMs: Date.now() - 1 };
+  assert.equal(resolveNotificationRoute(internal, context).reason, 'NO_ACTIVE_TOUR');
+  context.appSession.expiresAtMs = Date.now() + 60_000;
+  const pack = { data: { screen: 'DriverTourPack', tourId: 'TOUR_1', departureKey: '2026-01-01::TOUR_1', revision: 4 } };
+  context.driverTourPackFeature = { loading: true, enabled: false };
+  assert.equal(resolveNotificationRoute(pack, context).disposition, NOTIFICATION_RESPONSE_DISPOSITIONS.TRANSIENTLY_DEFERRED);
+  context.driverTourPackFeature.loading = false;
+  assert.equal(resolveNotificationRoute(pack, context).reason, 'DRIVER_PACK_DISABLED');
+  context.driverTourPackFeature.enabled = true;
+  assert.equal(resolveNotificationRoute(pack, context).accepted, true);
+});
+
+test('invalid or foreign notices cannot replace valid updates from the requested tour', () => {
+  const items = buildNotificationFeed({
+    valid: createNotice(),
+    other: createNotice({ tourId: 'OTHER' }),
+    broken: null,
+    malformed: createNotice({ createdAtMs: Number.MAX_SAFE_INTEGER }),
+    wrongScreen: createNotice({ screen: 'DriverTourPack' }),
+  }, {}, { tourId: 'TOUR_1' });
+  assert.deepEqual(items.map((item) => item.id), ['valid']);
+});
+
+test('a cancelled feed listener cannot make stale content live via the surviving listener', async () => {
+  const watchers = [];
+  const db = { ref: () => ({
+    orderByChild() { return this; },
+    orderByValue() { return this; },
+    limitToLast() { return this; },
+    on: (_event, value, cancel) => watchers.push({ value, cancel }),
+    off() {},
+  }) };
+  const updates = [];
+  const failures = [];
+  const stop = subscribeToNotificationFeed({
+    db, auth: null, tourId: 'TOUR_1', userId: 'cancelled-user',
+    cacheStorage: { getItemAsync: async () => null, multiSetAsync: async () => true },
+    onUpdate: (next) => updates.push(next), onError: (_error, recovery) => failures.push(recovery),
+  });
+  watchers[0].value({ val: () => ({ notice: createNotice() }) });
+  watchers[1].value({ val: () => ({}) });
+  watchers[0].cancel(new Error('Listener cancelled'));
+  watchers[1].value({ val: () => ({ notice: 123 }) });
+  assert.equal(updates.length, 1);
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].stale, true);
+  stop();
+});
+
 test('safety notification opens the active tour safety screen in the correct role', () => {
   const driverRoute = resolveNotificationRoute({
     data: { screen: 'SafetySupport', tourId: 'TOUR_1', notificationType: 'critical_safety_alert' },
@@ -266,6 +322,149 @@ test('mobile safety detail exposes escalation and confirms the irreversible reso
   assert.match(source, /Alert\.alert\(/u);
   assert.match(source, /Only mark this resolved when the response is complete/u);
   assert.match(source, /onPress: \(\) => updateStatus\('resolve'\)/u);
+});
+
+test('tapping between driver and group chat isolates the composer but keeps it for same-thread jumps', () => {
+  const mocks = require('./helpers/passengerTripNativeMocks');
+  require('@babel/register')({ extensions: ['.js'], presets: ['babel-preset-expo'], ignore: [/node_modules/], cache: false });
+  mocks.install({ resolveModule(request) {
+    if (request.startsWith('../../../screens/')) return { __esModule: true, default: () => null };
+    return undefined;
+  } });
+  try {
+    const { APP_ROUTE_RENDERERS } = require('../src/app/navigation/routeRenderers');
+    const render = (params) => APP_ROUTE_RENDERERS.Chat({
+      appSession: { sessionId: 'test' }, bookingData: { id: 'D-1' },
+      screenParams: { tourId: 'TOUR_1', messageId: 'm1', ...params },
+    });
+    const group = render({});
+    assert.equal(group.key, render({ messageId: 'm2' }).key);
+    assert.notEqual(group.key, render({ internalDriverChat: true }).key);
+    assert.notEqual(group.key, render({ tourId: 'TOUR_2' }).key);
+  } finally {
+    mocks.restore();
+  }
+});
+
+test('tapping an update completes navigation independently of a rejected or offline read receipt', async () => {
+  const React = require('react');
+  const { create, act } = require('react-test-renderer');
+  const mocks = require('./helpers/passengerTripNativeMocks');
+  require('@babel/register')({ extensions: ['.js'], presets: ['babel-preset-expo'], ignore: [/node_modules/], cache: false });
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const requests = [];
+  const screens = [];
+  let response;
+  mocks.install({ resolveModule(request) {
+    if (request.endsWith('/services/notificationService')) return {
+      subscribeToNotificationResponses: (callbacks) => { response = callbacks; return () => {}; },
+    };
+    if (request.endsWith('/services/notificationInboxService')) return {
+      acknowledgeCurrentNotice: async ({ noticeId }) => {
+        requests.push(noticeId);
+        if (noticeId === 'denied') throw new Error('Read permission denied');
+        return new Promise(() => {});
+      },
+    };
+    if (request.endsWith('/notifications/notificationRegistrationCoordinator')) return {
+      createNotificationRegistrationCoordinator: () => ({ start() {}, update() {}, stop() {} }),
+    };
+    return undefined;
+  } });
+  let renderer;
+  try {
+    const useNotificationSessionNavigation = require('../src/app/notifications/useNotificationSessionNavigation').default;
+    function Probe() {
+      useNotificationSessionNavigation({ authUid: 'auth', navigateTo: (screen) => screens.push(screen),
+        tourId: 'TOUR_1', bookingId: 'book', appSession: {
+          sessionId: 'session', sessionRevision: 1, expiresAtMs: Date.now() + 30_000, tourId: 'TOUR_1',
+        } });
+      return null;
+    }
+    await act(async () => { renderer = create(React.createElement(Probe)); });
+    for (const [screen, noticeId] of [['Itinerary', 'denied'], ['Chat', 'offline'], ['DriverTourPack', 'pack']]) {
+      const result = response.onNavigate({ screen, params: { tourId: 'TOUR_1', noticeId } });
+      assert.equal(result, undefined);
+    }
+    assert.deepEqual(screens, ['Itinerary', 'Chat', 'DriverTourPack']);
+    assert.deepEqual(requests, ['denied', 'offline']);
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+    mocks.restore();
+    delete globalThis.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
+
+test('replacing the active alert or marketing detail hides old content and ignores stale actions', async () => {
+  const React = require('react');
+  const { create, act } = require('react-test-renderer');
+  const mocks = require('./helpers/passengerTripNativeMocks');
+  require('@babel/register')({ extensions: ['.js'], presets: ['babel-preset-expo'], ignore: [/node_modules/], cache: false });
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const loads = [];
+  const requestDetail = (params) => {
+    const deferred = Promise.withResolvers();
+    loads.push({ ...deferred, params });
+    return deferred.promise;
+  };
+  mocks.install({ resolveModule(request) {
+    if (request.endsWith('/notifications/notificationDeviceApiService')) return {
+      getSafetyAlertDetail: requestDetail, getMarketingNotificationDetail: requestDetail,
+    };
+    return undefined;
+  } });
+  let renderer;
+  const show = async (screen, props) => act(async () => {
+    const element = React.createElement(screen, props);
+    if (renderer) renderer.update(element);
+    else renderer = create(element);
+  });
+  const text = () => renderer.root.findAllByType('Text').map((node) => node.children.join('')).join(' ');
+  const tap = async (label) => act(async () => {
+    const button = renderer.root.findAllByType('TouchableOpacity')
+      .find((node) => node.findAllByType('Text').some((child) => child.children.join('') === label));
+    button.props.onPress();
+  });
+  try {
+    const Safety = require('../screens/SafetyAlertDetailScreen').default;
+    const Marketing = require('../screens/MarketingNotificationDetailScreen').default;
+    const Card = require('../components/NotificationFeedCard').default;
+    const first = { tourId: 'TOUR_1', eventId: 'first' };
+    const next = { ...first, eventId: 'second' };
+    await show(Safety, first);
+    await act(async () => loads[0].resolve({ alert: { ...first, summary: 'First alert' } }));
+    await tap('Acknowledge alert');
+    assert.deepEqual(loads[1].params, { ...first, action: 'acknowledge' });
+    await show(Safety, next);
+    assert.doesNotMatch(text(), /First alert|Acknowledge alert/);
+    await act(async () => loads[2].resolve({ alert: { ...next, summary: 'Second alert' } }));
+    await act(async () => loads[1].resolve({ alert: { ...first, summary: 'Stale result' } }));
+    assert.match(text(), /Second alert/);
+    assert.doesNotMatch(text(), /Stale result/);
+    await tap('Escalate alert');
+    await act(async () => loads[3].reject(new Error('Connection lost')));
+    assert.doesNotMatch(text(), /Mark resolved/);
+    await tap('Refresh alert');
+    assert.deepEqual(loads[4].params, next);
+    const marketing = { categoryKey: 'day_trips', broadcastId: 'a' };
+    await show(Marketing, marketing);
+    await act(async () => loads[5].resolve({ detail: { ...marketing, title: 'Previous offer' } }));
+    assert.match(text(), /Previous offer/);
+    await show(Marketing, { ...marketing, broadcastId: 'b' });
+    assert.doesNotMatch(text(), /Previous offer/);
+    await act(async () => loads[6].reject(new Error('offline')));
+    await tap('Try again');
+    assert.equal(loads[7].params.broadcastId, 'b');
+    const items = Array.from({ length: 12 }, (_, idx) => createNotice({ id: String(idx), title: `Tour notice ${idx}` }));
+    await show(Card, { items, unreadCount: 12 });
+    assert.doesNotMatch(text(), /Tour notice 11/);
+    await tap('Show all 12 updates');
+    assert.match(text(), /Tour notice 11/);
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+    mocks.restore();
+    delete globalThis.IS_REACT_ACT_ENVIRONMENT;
+  }
 });
 
 test('notification feed cache is versioned, identity scoped, bounded, and clearable', async () => {

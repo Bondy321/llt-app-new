@@ -2,24 +2,27 @@ import { useEffect, useState } from 'react';
 import { Badge, Button, Group, Paper, Stack, Text, ThemeIcon } from '@mantine/core';
 import { IconSpeakerphone } from '@tabler/icons-react';
 import { formatTimeForDisplay } from '../../../utils/dateUtils';
-import { DELIVERY_STATUS_META, isBroadcastJobRequeueable, normalizeBroadcastTimestamp, presentSkipReasons } from './broadcastPresentation';
+import { deliveryStatusMeta } from '../../../utils/notificationDeliveryStatus';
+import { isBroadcastJobRequeueable, normalizeBroadcastTimestamp, presentSkipReasons } from './broadcastPresentation';
 import { subscribeToNotificationJob } from '../../../services/broadcastRepository';
 
 export default function BroadcastHistoryItem({ broadcast, onRequeue, requeueing = false }) {
-  const [job, setJob] = useState(null);
+  const [snapshot, setJob] = useState(null);
   useEffect(() => subscribeToNotificationJob({
     jobId: broadcast.deliveryJobId,
     onData: setJob,
     onError: () => setJob(null),
   }), [broadcast.deliveryJobId]);
+  const job = snapshot?.jobId === broadcast.deliveryJobId ? snapshot : null;
   const timestampMs = normalizeBroadcastTimestamp(broadcast.timestamp);
   const isCategoryBroadcast = broadcast.targetType === 'category';
   const deliveryStatus = job?.status || broadcast.deliveryStatus;
-  const delivery = DELIVERY_STATUS_META[deliveryStatus] || DELIVERY_STATUS_META.queued;
+  const delivery = deliveryStatusMeta(deliveryStatus);
   const counts = job?.counts || {};
   const eligible = Number.isFinite(Number(counts.eligible)) ? Number(counts.eligible) : broadcast.recipientCount;
-  const ticketAccepted = Number.isFinite(Number(counts.ticketAccepted)) ? Number(counts.ticketAccepted) : broadcast.successCount;
-  const providerAccepted = Number.isFinite(Number(counts.receiptAccepted)) ? Number(counts.receiptAccepted) : null;
+  const ticketAccepted = Number.isFinite(Number(counts.ticketAccepted)) ? Number(counts.ticketAccepted) : broadcast.ticketAcceptedCount ?? (deliveryStatus === 'delivered' ? broadcast.successCount : null);
+  const providerAccepted = Number.isFinite(Number(counts.receiptAccepted)) ? Number(counts.receiptAccepted) : broadcast.providerAcceptedCount;
+  const pending = counts.receiptPending ?? broadcast.receiptPendingCount;
   const rejected = job?.counts
     ? Number(counts.receiptRejected || 0) + Number(counts.ticketRejected || 0)
     : broadcast.errorCount;
@@ -47,7 +50,9 @@ export default function BroadcastHistoryItem({ broadcast, onRequeue, requeueing 
         <Badge size="xs" color={delivery.color} variant="light">{delivery.label}</Badge>
         {eligible !== null && eligible !== undefined ? (
           <Text size="xs" c="dimmed">
-            {ticketAccepted || 0} Expo ticket accepted{providerAccepted !== null ? ` / ${providerAccepted} provider accepted` : ''} / {rejected || 0} rejected / {submissionUnknown || 0} outcome unknown / {eligible} eligible
+            {ticketAccepted != null ? `${ticketAccepted} Expo ticket accepted / ` : ''}
+            {providerAccepted != null ? `${providerAccepted} provider accepted / ` : ''}
+            {pending > 0 ? `${pending} awaiting receipt / ` : ''} {rejected || 0} rejected / {submissionUnknown || 0} outcome unknown / {eligible} eligible
           </Text>
         ) : null}
       </Group>

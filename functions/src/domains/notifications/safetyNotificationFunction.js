@@ -7,6 +7,8 @@ const { admin } = require('../../bootstrap/firebaseAdmin');
 const { isValidFirebaseKey } = require('../../infrastructure/database/firebaseKey');
 const { log } = require('../../infrastructure/logging/safeLogger');
 const { resolveTrimmedString } = require('./notificationPolicy');
+const { sourceTimeMs } = require('./notificationSourceHandoff');
+const { syncNotificationSourceStatus } = require('./notificationSourceStatus');
 const { enqueueNotificationJob } = require('./notificationJobs');
 const { buildSafetyNotificationJob } = require('./notificationProducerJobs');
 
@@ -41,23 +43,11 @@ const enqueueSafetyEvent = async (event) => {
     return null;
   }
   const db = admin.database();
-  const nowMs = Date.now();
+  const nowMs = sourceTimeMs(event, alert.receivedAtMs || alert.timestampMs);
   const tourName = (await db.ref(`tours/${tourId}/name`).once('value')).val() || tourId;
   const job = buildSafetyNotificationJob({ tourId, eventId, alert, tourName, nowMs });
   const result = await enqueueNotificationJob({ db, job });
-  const deliveryUpdate = {
-    notificationDeliveryStatus: result.job.status,
-    notificationDeliveryJobId: result.jobId,
-    notificationUpdatedAtMs: nowMs,
-  };
-  const updates = Object.fromEntries(Object.entries(deliveryUpdate).flatMap(([key, value]) => [
-    [`tours/${tourId}/safetyAlerts/${eventId}/${key}`, value],
-    ...(job.senderAuthUid ? [[`logs/${job.senderAuthUid}/safety/${eventId}/${key}`, value]] : []),
-    ...((alert.isSOS === true || alert.severity === 'critical')
-      ? [[`globalSafetyAlerts/${eventId}/${key}`, value]]
-      : []),
-  ]));
-  await db.ref().update(updates);
+  await syncNotificationSourceStatus(db, result.job);
   log.info('Notification source enqueued safety job', {
     tourId, eventId, jobId: result.jobId, created: result.created,
   });

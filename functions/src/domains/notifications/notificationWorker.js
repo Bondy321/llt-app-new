@@ -14,7 +14,7 @@ const { acquireNotificationJobLease, calculateRetryDelayMs, ensureNotificationFa
 const { enumerateNotificationAudiencePage } = require('./notificationAudienceEnumerators');
 const { createNotificationAudiencePreparation } = require('./notificationAudiencePreparation');
 const { buildAttemptCountDeltaUpdates } = require('./notificationAttemptCounts');
-const { reserveProviderBudget } = require('./notificationProviderBudget');
+const { admitProviderRequest } = require('./notificationProviderBudget');
 const { commitAttemptTransition, resumeAttemptPublication } = require('./notificationAttemptPublication');
 const { classifyExpoRequestError } = require('./expoRequestErrorClassifier');
 const { publishCriticalFanoutWarning } = require('./notificationFanoutFinalization');
@@ -29,7 +29,7 @@ const { QUEUE_ROOTS, buildNotificationQueueKey, claimQueueEntry, loadFairDueQueu
   removeClaimedQueueEntry, transitionQueuedRecord } = require('./notificationQueues');
 const { syncNotificationSourceStatus } = require('./notificationSourceStatus');
 const { createNotificationRetrySubmission } = require('./notificationRetrySubmission');
-const { removeMarketingAudienceForRevision } = require('./notificationMarketingAudience');
+const { compareAndClearTokenByHash } = require('./invalidTokenCleanup');
 const {
   isNotificationLifecycleRetentionFenced,
   scheduleNotificationRetentionIfEligible,
@@ -210,60 +210,38 @@ const commitNotificationAudiencePage = async (jobRef, {
   return { committed: Boolean(committed && transaction?.applied), job: transaction?.snapshot?.val?.() || null };
 };
 
-/** @param {any} db @param {any} recipient @param {string} reason @param {number} nowMs */
-const compareAndInvalidateToken = async (db, recipient, reason, nowMs) => {
-  let invalidatedRevision = 0;
-  await db.ref(`notification_devices/${recipient.authUid}`).transaction((device) => {
-    if (!device || device.tokenHash !== recipient.tokenHash) return device;
-    invalidatedRevision = Number(device.registrationRevision || 0) + 1;
-    return {
-      ...device,
-      pushToken: null,
-      tokenHash: null,
-      status: 'invalid',
-      invalidReason: reason,
-      operationalEligible: false,
-      operationalTourId: null,
-      operationalSessionId: null,
-      operationalSessionRevision: null,
-      marketingEligible: false,
-      registrationRevision: invalidatedRevision,
-      updatedAtMs: nowMs,
-    };
-  });
-  await db.ref(`users/${recipient.authUid}`).transaction((profile) => (!profile || String(profile.pushToken || '').trim() !== recipient.token ? profile : { ...profile, pushToken: null, pushTokenStatus: 'INVALID', pushTokenInvalidReason: reason, pushTokenUpdatedAt: new Date(nowMs).toISOString() }));
-  if (invalidatedRevision) {
-    await removeMarketingAudienceForRevision({
-      db, authUid: recipient.authUid, registrationRevision: invalidatedRevision,
-    });
-  }
-};
+const isAcceptedTicket = ticket => ticket?.status === 'ok' && typeof ticket.id === 'string'
+  && ticket.id.trim() && ticket.id.length <= 256;
+const isRejectedTicket = ticket => ticket?.status === 'error' && typeof ticket.details?.error === 'string'
+  && ticket.details.error.trim();
 
 /** @param {any} options */
 const persistTicketResult = async ({ db, job, claimed, recipient, ticket, nowMs }) => {
   const current = claimed.attempt;
-  if (ticket?.status === 'ok' && typeof ticket.id === 'string') {
+  if (isAcceptedTicket(ticket)) {
     await transitionDeliveryAttempt(db, claimed.attemptId || current.attemptId, current, {
       status: 'receipt_pending', ticketStatus: 'ticket_accepted', receiptStatus: 'receipt_pending',
       ticketId: ticket.id, receiptDueAtMs: nowMs + RECEIPT_DUE_DELAY_MS,
-      receiptWindowExpiresAtMs: nowMs + (24 * 60 * 60 * 1000), submissionLease: null,
+      receiptWindowExpiresAtMs: nowMs + (24 * 60 * 60 * 1000), receiptCheckCount: 0, submissionLease: null, retryLease: null,
       retryable: false, safeErrorCode: null,
     }, nowMs);
     return { ticketAccepted: 0, ticketRejected: 0, receiptPending: 0, retrying: 0 };
   }
-  if (!ticket || ticket.status !== 'error' || typeof ticket.details?.error !== 'string') {
+  if (!isRejectedTicket(ticket)) {
     await markSubmissionUnknown(db, job, claimed, nowMs, new Error('Malformed provider ticket'));
     return { submissionUnknown: true };
   }
   const code = ticket.details.error.slice(0, 80);
-  const retryable = RETRYABLE_TICKET_ERRORS.has(code);
+  const retryable = RETRYABLE_TICKET_ERRORS.has(code) && Number(current.attemptNumber || 1) < Number(job.maxAttempts || 8);
   await transitionDeliveryAttempt(db, claimed.attemptId || current.attemptId, current, {
     status: retryable ? 'retrying' : 'ticket_rejected', ticketStatus: 'ticket_rejected',
     receiptStatus: 'not_requested', retryable,
     availableAtMs: retryable ? nowMs + calculateRetryDelayMs(Number(current.attemptNumber || 1), job.priorityClass) : nowMs,
-    submissionLease: null, safeErrorCode: code,
+    submissionLease: null, retryLease: null, safeErrorCode: code,
   }, nowMs);
-  if (code === 'DeviceNotRegistered') await compareAndInvalidateToken(db, recipient, code, nowMs);
+  if (code === 'DeviceNotRegistered') await compareAndClearTokenByHash(db, {
+    installationUid: recipient.authUid, tokenHash: recipient.tokenHash, requestStartedAtMs: current.requestStartedAtMs,
+  }, code, nowMs);
   if (CONFIGURATION_TICKET_ERRORS.has(code)) await db.ref(`notification_delivery_warnings_v2/${job.jobId}`).update({ jobId: job.jobId, severity: 'critical', code, status: 'open', updatedAtMs: nowMs });
   return { ticketAccepted: 0, ticketRejected: 0, receiptPending: 0, retrying: 0 };
 };
@@ -274,7 +252,7 @@ const markSubmissionUnknown = async (db, job, claimed, nowMs, error) => {
   if (!current || current.status !== 'request_started') return { transitioned: false };
   await transitionDeliveryAttempt(db, claimed.attemptId || current.attemptId, current, {
     status: 'submission_unknown', ticketStatus: 'submission_unknown', receiptStatus: 'not_requested',
-    retryable: false, submissionLease: null, safeErrorCode: 'SUBMISSION_UNKNOWN',
+    retryable: false, submissionLease: null, retryLease: null, safeErrorCode: 'SUBMISSION_UNKNOWN',
   }, nowMs);
   await db.ref(`notification_delivery_warnings_v2/${job.jobId}`).update({
     jobId: job.jobId, severity: job.priorityClass === 'critical' ? 'critical' : 'warning',
@@ -339,34 +317,64 @@ const { claimAudienceCandidate, prepareDeliveryPage } = createNotificationAudien
   transitionDeliveryAttempt,
 });
 
-const sendPreparedChunks = async (db, job, prepared, expo, nowMs, providerClock = Date.now) => {
+// Once Expo has been called every known outcome matters. A write failure for
+// one installation must not turn the rest of the chunk into unknown sends.
+const settleChunk = async (items, settle) => {
+  let failure;
+  for (const [index, item] of items.entries()) {
+    try { await settle(item, index); } catch (error) { failure ||= { error }; }
+  }
+  if (failure) throw failure.error;
+};
+
+const recoverUnsentChunk = async (db, items, nowMs) => {
+  await settleChunk(items, async ({ claimed }) => {
+    const expected = claimed.attempt;
+    const actual = (await db.ref(`notification_delivery_attempts_v2/${claimed.attemptId}`).once('value')).val();
+    if (actual?.status !== 'request_started' || !expected.submissionLease?.ownerId
+      || actual.submissionLease?.ownerId !== expected.submissionLease.ownerId) return;
+    await transitionDeliveryAttempt(db, claimed.attemptId, actual, {
+      status: 'retrying', retryable: true, submissionLease: null, requestStartedAtMs: null,
+      attemptNumber: 0, availableAtMs: nowMs, safeErrorCode: 'PRE_REQUEST_RECOVERY',
+    }, nowMs);
+  });
+};
+
+const sendPreparedChunks = async (db, job, prepared, expo, nowMs, providerClock = Date.now, confirmLease = null) => {
   for (const chunk of expo.chunkPushNotifications(prepared.map((item) => item.message))) {
     const items = chunk.map((message) => prepared.find((item) => item.message === message)).filter(Boolean);
     if (!items.length) continue;
     // Persist all request intentions before the final budget reservation. No
     // network request is made if preparation or budget publication fails.
-    for (const item of items) await markRequestStarted(db, item.claimed, nowMs);
-    const budget = await reserveProviderBudget({ db, count: items.length, marketing: job.audienceType === 'marketing', nowMs: providerClock() });
-    if (!budget.granted || providerClock() >= budget.expiresAtMs) {
-      for (const item of items) await transitionDeliveryAttempt(db, item.claimed.attemptId, item.claimed.attempt, {
+    try {
+      for (const item of items) await markRequestStarted(db, item.claimed, nowMs);
+      // The preceding per-attempt writes can take longer than the job lease.
+      if (confirmLease) await confirmLease();
+    } catch (error) {
+      await recoverUnsentChunk(db, items, nowMs);
+      throw error;
+    }
+    const budget = await admitProviderRequest({ db, count: items.length, marketing: job.audienceType === 'marketing', providerClock });
+    if (!budget.granted) {
+      await settleChunk(items, item => transitionDeliveryAttempt(db, item.claimed.attemptId, item.claimed.attempt, {
         status: 'retrying', retryable: true, submissionLease: null, requestStartedAtMs: null,
-        availableAtMs: budget.retryAtMs, safeErrorCode: 'PROJECT_PROVIDER_BUDGET',
-      }, nowMs);
+        attemptNumber: 0, availableAtMs: budget.retryAtMs, safeErrorCode: budget.safeErrorCode,
+      }, nowMs));
       continue;
     }
     let tickets;
     try {
       tickets = await expo.sendPushNotificationsAsync(chunk);
     } catch (error) {
-      for (const item of items) await handleExpoRequestFailure(db, job, item.claimed, nowMs, error);
+      await settleChunk(items, item => handleExpoRequestFailure(db, job, item.claimed, nowMs, error));
       continue;
     }
     // Ticket persistence is intentionally outside the provider-request catch.
     // A later database error cannot rewrite an already accepted ticket as an
     // ambiguous provider submission.
-    for (let index = 0; index < items.length; index += 1) {
-      await persistTicketResult({ db, job, claimed: items[index].claimed, recipient: items[index].recipient, ticket: tickets[index], nowMs });
-    }
+    await settleChunk(items, (item, index) => persistTicketResult({ db, job,
+      claimed: item.claimed, recipient: item.recipient,
+      ticket: Array.isArray(tickets) && tickets.length === items.length ? tickets[index] : null, nowMs }));
   }
 };
 
@@ -381,6 +389,7 @@ const { acquireNotificationRetrySubmissionFence, releaseNotificationRetrySubmiss
 
 /** @param {{ db?: any, jobRef: any, job: any, nowMs?: number, expo?: any, leaseOwnerId?: string | null, syncSourceStatus?: Function, publishCriticalWarning?: Function, providerClock?: () => number, metrics?: any }} options */
 const processNotificationJobPage = async ({ db = admin.database(), jobRef, job, nowMs = Date.now(), expo = getExpoPushClient(), leaseOwnerId = null, syncSourceStatus = syncNotificationSourceStatus, publishCriticalWarning = publishCriticalFanoutWarning, metrics = null, providerClock = Date.now }) => {
+  const startedAtMs = Date.now();
   if (job.supersededByJobId || Number(job.expiresAtMs) <= nowMs) {
     return expireLeasedNotificationJob({ db, jobRef, job, leaseOwnerId, nowMs, syncSourceStatus, publishCriticalWarning });
   }
@@ -391,14 +400,16 @@ const processNotificationJobPage = async ({ db = admin.database(), jobRef, job, 
     db, job, page.candidates, pageId, nowMs, metrics, page.shadowIndexedCandidates || [],
   );
   const increments = { audience: audienceCount, eligible: eligibleCount, skipped: Object.values(skipReasons).reduce((sum, count) => sum + count, 0) };
-  if (!(await renewNotificationJobSubmissionFence({
-    jobRef, leaseOwnerId, nowMs, requiredStatus: 'fanout_in_progress',
-  }))) {
-    const error = new Error('Notification job lease changed before provider submission');
-    error.code = 'NOTIFICATION_JOB_LEASE_LOST';
-    throw error;
-  }
-  await sendPreparedChunks(db, job, prepared, expo, nowMs, providerClock);
+  const confirmLease = async () => {
+    const checkedAtMs = nowMs + Math.max(0, Date.now() - startedAtMs);
+    if (Number(job.expiresAtMs) <= checkedAtMs || !(await renewNotificationJobSubmissionFence({
+      jobRef, leaseOwnerId, nowMs: checkedAtMs, requiredStatus: 'fanout_in_progress',
+    }))) {
+      throw Object.assign(new Error('Notification job lease changed before provider submission'), { code: 'NOTIFICATION_JOB_LEASE_LOST' });
+    }
+  };
+  await confirmLease();
+  await sendPreparedChunks(db, job, prepared, expo, nowMs, providerClock, confirmLease);
   const committed = await commitNotificationAudiencePage(jobRef, {
     pageId, expectedCursor, nextCursor: page.nextCursor, increments, skipReasons, audienceComparison, nowMs, leaseOwnerId,
   });
@@ -565,10 +576,11 @@ const processNotificationDeliveryJob = onValueWritten({
 });
 
 const recoverNotificationDeliveryJobs = onSchedule({ schedule: 'every 1 minutes', timeZone: 'Europe/London', region: 'europe-west1', secrets: [expoAccessTokenSecret], maxInstances: 1, concurrency: 1, timeoutSeconds: 90 }, async () => {
-  const db = admin.database(); const nowMs = Date.now();
-  const due = await loadFairDueQueueEntries(db, 'fanout', nowMs, 30);
+  const db = admin.database();
+  const due = await loadFairDueQueueEntries(db, 'fanout', Date.now(), 30);
   let processed = 0;
   await mapWithConcurrency(due, 5, async ([queueKey]) => {
+    const nowMs = Date.now();
     const claimed = await claimQueueEntry(db.ref(`${QUEUE_ROOTS.fanout}/${queueKey}`), nowMs);
     if (!claimed.claimed) return;
     processed += 1;
