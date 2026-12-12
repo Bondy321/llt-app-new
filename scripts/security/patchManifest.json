@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "reviewedOn": "2026-10-08",
+  "reviewedOn": "2026-12-12",
   "hashEncoding": "sha256 of UTF-8 source with CRLF normalized to LF",
   "patches": [
     {
@@ -51,40 +51,6 @@
           "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
         },
         "range": "<=3.0.3"
-      }
-    },
-    {
-      "package": "node-forge",
-      "version": "1.4.0",
-      "integrity": "sha512-LarFH0+6VfriEhqMMcLX2F7SwSXeWwnEAJEsYm5QKWchiVYVvJyV9v7UDvUv+w5HO23ZpQTXDv/GxdDdMyOuoQ==",
-      "advisory": "GHSA-86w9-cpqp-85rv",
-      "range": "<=1.4.0",
-      "severity": "high",
-      "sources": [
-        "https://github.com/advisories/GHSA-86w9-cpqp-85rv",
-        "https://github.com/digitalbazaar/forge/pull/1152/files"
-      ],
-      "files": {
-        "lib/rsa.js": {
-          "before": "fd4740238145ec26470eb3f06a627c72039538ce1307dbdce40521f94dfd0a50",
-          "after": "c9b1e3799e230528b6d6815c1f6cd3c6058b9d45975264b55d995abb976589af"
-        }
-      },
-      "auditRecord": {
-        "source": 1240912,
-        "name": "node-forge",
-        "dependency": "node-forge",
-        "title": "node-forge RSA PKCS#1 v1.5 signature verification accepts extra nested DigestAlgorithm elements",
-        "url": "https://github.com/advisories/GHSA-86w9-cpqp-85rv",
-        "severity": "high",
-        "cwe": [
-          "CWE-347"
-        ],
-        "cvss": {
-          "score": 7.5,
-          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
-        },
-        "range": "<=1.4.0"
       }
     },
     {

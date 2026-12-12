@@ -15,7 +15,7 @@ const { resolvePrimaryPickup } = require('../../utils/pickupPresentation');
 const DRIVER_LOCATION_INITIAL_TIMEOUT_MS = 10000;
 
 import MapScreenView from './MapScreenView';
-import { getFreshnessConfig, calculateDistanceKm, estimateEtaMinutes, formatRelativeTime, normalizeMapCoords, summarizeCoords } from './mapPresentationModel';
+import { getFreshnessConfig, calculateDistanceKm, formatRelativeTime, normalizeMapCoords, summarizeCoords } from './mapPresentationModel';
 export default function MapScreenController({ onBack, tourId, tourData, bookingData }) {
   const MIN_REFRESH_SPINNER_MS = 120;
   const [driverLocation, setDriverLocation] = useState(null);
@@ -264,7 +264,6 @@ export default function MapScreenController({ onBack, tourId, tourData, bookingD
   const distanceKm = driverLocationPresentation.actionable && driverLocationPoint && userLocationPoint
     ? calculateDistanceKm(driverLocationPoint, userLocationPoint)
     : null;
-  const etaMinutes = distanceKm ? estimateEtaMinutes(distanceKm) : null;
 
   // Auto-fit map to show both locations
   useEffect(() => {
@@ -461,7 +460,7 @@ export default function MapScreenController({ onBack, tourId, tourData, bookingD
       hasDriverLocation: Boolean(driverLocationPoint),
       freshness: locationFreshness,
     });
-    if (!driverLocationPoint || !driverLocationPresentation.actionable) {
+    if (!driverLocationPoint || !getDriverLocationPresentation(driverLocation).actionable) {
       Alert.alert('Location too old', 'Wait for the driver to publish a fresh live update before starting directions.');
       return;
     }
@@ -472,7 +471,7 @@ export default function MapScreenController({ onBack, tourId, tourData, bookingD
 
     const { latitude, longitude } = driverLocationPoint;
     await openDirections(`${latitude},${longitude}`, 'driver_location');
-  }, [driverLocationPoint, driverLocationPresentation.actionable, locationFreshness, openDirections, tourId]);
+  }, [driverLocation, driverLocationPoint, locationFreshness, openDirections, tourId]);
 
   const handlePickupDirections = useCallback(async () => {
     if (!primaryPickup.destination) return;
@@ -531,7 +530,6 @@ export default function MapScreenController({ onBack, tourId, tourData, bookingD
       driverHasLocation={driverHasLocation}
       driverLocationPoint={driverLocationPoint}
       driverLocationPresentation={driverLocationPresentation}
-      etaMinutes={etaMinutes}
       fadeAnim={fadeAnim}
       freshnessConfig={getFreshnessConfig(locationFreshness)}
       errorMsg={errorMsg}

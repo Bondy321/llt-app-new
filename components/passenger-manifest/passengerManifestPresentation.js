@@ -27,6 +27,7 @@ export const COLORS = {
 
 export const STATUS_FILTERS = [
   { key: 'ALL', label: 'All' },
+  { key: 'AWAITING', label: 'Awaiting boarding' },
   { key: MANIFEST_STATUS.PENDING, label: 'Pending' },
   { key: MANIFEST_STATUS.PARTIAL, label: 'Partial' },
   { key: MANIFEST_STATUS.BOARDED, label: 'Boarded' },

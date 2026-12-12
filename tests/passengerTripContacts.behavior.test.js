@@ -13,10 +13,17 @@ native.Animated.ScrollView = native.ScrollView;
 native.Keyboard = { addListener: () => ({ remove() {} }) };
 native.KeyboardAvoidingView = native.View;
 native.Switch = native.View;
+const locationSubscriptions = [];
 const dialled = []; const presence = [];
 native.Linking.openURL = async (url) => { dialled.push(url); };
 mocks.install({ resolveModule: (request) => {
   if (request === 'react-native') return native;
+  if (request.endsWith('/services/mapRealtimeService')) return {
+    getDriverLocationRef: (tourId) => ({
+      on: (_event, update, error) => locationSubscriptions.push({ tourId, update, error }),
+      off: (_event, update) => { locationSubscriptions.find(item => item.update === update).closed = true; },
+    }),
+  };
   if (request.endsWith('/services/safetyService')) return { CATEGORY_META: {}, SEVERITY_META: {} };
   if (request.endsWith('/services/chatService')) return { setOnlinePresence: (...args) => presence.push(args), setTypingStatus() {} };
   if (request.endsWith('/services/offlineSyncService')) return { __esModule: true, default: { subscribeQueuedActions: () => () => {} } };
@@ -71,4 +78,40 @@ test('a display name correction keeps the active chat presence lifecycle attache
   assert.equal(presence.length, 1);
   await act(async () => renderer.unmount());
   assert.equal(presence.length, 2); assert.equal(presence[1][2], 'Corrected');
+});
+
+test('web coach directions follow publication, withdrawal and tour changes while the page stays open', async () => {
+  const label = 'Open the latest bus location in Google Maps';
+  const view = id => React.createElement(WebMap, { tourId: id, tourData: { id } });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(view('A')); });
+    const first = locationSubscriptions.at(-1);
+    const record = { latitude: 56, longitude: -4, mode: 'live', timestamp: Date.now() };
+    const publish = (subscription, data) => act(async () => subscription.update({ val: () => data }));
+    await publish(first, record);
+    await act(async () => button(renderer, label).props.onPress());
+    assert.equal(dialled.at(-1), 'https://www.google.com/maps?q=56,-4');
+    await publish(first, null);
+    assert.equal(button(renderer, label), undefined);
+    await publish(first, record);
+    await act(async () => renderer.update(view('B')));
+    assert.equal(first.closed, true);
+    await publish(first, record);
+    assert.equal(button(renderer, label), undefined);
+    const second = locationSubscriptions.at(-1);
+    assert.equal(second.tourId, 'B');
+    await publish(second, { ...record, timestamp: Date.now() - 11 * 60000 });
+    assert.equal(button(renderer, label), undefined);
+    await publish(second, record);
+    await act(async () => second.error(new Error('permission denied')));
+    assert.equal(button(renderer, label), undefined);
+    const retry = renderer.root.findAll(n => n.type === 'TouchableOpacity' && n.findAll(child => child.children.includes('Retry coach location')).length)[0];
+    await act(async () => retry.props.onPress());
+    assert.equal(second.closed, true);
+    await publish(locationSubscriptions.at(-1), record);
+    assert.ok(button(renderer, label));
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
 });

@@ -1,15 +1,13 @@
-# Unreleased upstream security fixes
+# Dependency patch policy
 
-Reviewed 8 October 2026. npm still publishes `braces@3.0.3`, `node-forge@1.4.0`
-and `sprintf-js@1.1.3` as the latest versions. GitHub lists no patched releases
-for the three advisories below. The current root dependency tree installs
-`sprintf-js@1.0.3` through argparse; an unexpected version or additional installed
-copy requires review and fails installation/checking.
+Reviewed 12 December 2026. The root tooling retains two local bounds on pattern
+nesting and numeric formatting. GitHub withdrew both original advisories in
+October, and the registry still publishes the same upstream versions. The
+attestations below preserve the behavior LLT already relies on.
 
 | Package | Advisory and upstream evidence | Local remediation |
 | --- | --- | --- |
 | braces 3.0.3 | [GHSA-vfj7-8cjw-p6xm](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm), [upstream issue 70](https://github.com/micromatch/braces/issues/70) | At parser nesting depth 128, treat the entire pattern as literal text. Iterative inspection/rendering handles deep or cyclic caller-supplied ASTs before the recursive compile/expand/stringify walkers run. Ordinary patterns retain upstream behavior. |
-| node-forge 1.4.0 | [GHSA-86w9-cpqp-85rv](https://github.com/advisories/GHSA-86w9-cpqp-85rv), [open upstream PR 1152](https://github.com/digitalbazaar/forge/pull/1152/files) | Backport the nested DigestAlgorithm element-count check. Accept an OID and its optional NULL parameters only; reject extra nested elements. |
 | sprintf-js 1.0.3 | [GHSA-hp3w-g68c-fv3c](https://github.com/advisories/GHSA-hp3w-g68c-fv3c), [upstream issue 237](https://github.com/alexei/sprintf.js/issues/237) | Clamp numeric e/f/g precision to the ECMAScript maximum 100, with minimum 1 for g. Oversized precision safely renders at the supported bound. Other formatting and width behavior remains upstream. |
 
 These are first-party patches, not published upstream releases. Upstream package
@@ -25,11 +23,15 @@ fallbacks escape regex metacharacters, so constructing a RegExp cannot reinterpr
 the original literal as groups, alternatives or quantifiers. Expansion and
 stringification preserve the original literal text.
 
-The dependencies are reached by Node build/development tools: braces through
-micromatch (Metro/Jest) and chokidar (Firebase CLI), node-forge through the Expo
-CLI and code-signing certificates, and sprintf-js through argparse in the
-Istanbul/Babel toolchain. They are retained without forcing Expo/RN downgrades.
-This does not claim that advisory labels disappear from npm's registry.
+Metro/Jest and the Firebase CLI reach braces through micromatch and chokidar.
+The Istanbul/Babel toolchain reaches sprintf-js through argparse.
+
+Expo CLI and its code-signing library use the published node-forge 1.4.4.
+Upstream verifies the canonical RSA digest encoding as of 1.4.1, superseding
+the previous local RSA backport. The installed-code tests exercise signature
+verification and Expo's PEM certificate and update-signing workflow with
+ephemeral local keys. [Forge advisory](https://github.com/advisories/GHSA-2g46-22mc-6gwp)
+and [1.4.4 changelog](https://github.com/digitalbazaar/forge/blob/v1.4.4/CHANGELOG.md).
 
 `postinstall` applies the reviewed source changes. `security:patches:check` checks
 installed code without changing it. `test:security` runs the behavior and policy

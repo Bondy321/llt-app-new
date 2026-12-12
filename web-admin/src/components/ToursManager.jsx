@@ -29,13 +29,14 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import ToursManagerView from '../features/tours/presentation/ToursManagerView';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import { getAdminDatabase } from '../shared/runtime/adminRuntime';
 import { notifications } from '@mantine/notifications';
 import { Text, Stack, Loader, Center } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { duplicateTour } from '../services/tourService';
-import { getUKCalendarDayEpochMs, hasTourFinished } from '../utils/dateUtils';
+import { selectTourDirectoryEntries } from '../utils/selectTourDirectoryEntries';
+import { getUKCalendarDayEpochMs } from '../utils/dateUtils';
 import { resolveTourPassengerCount } from '../utils/tourPassengerCounts';
 import { buildTourPackCoverage, subscribeToDriverTourPackAdminStatuses } from '../services/driverTourPackAdminStatusService';
 import { buildDriverTourPackOperationsByTour, departureKeyForTour, subscribeToDriverTourPackOperations, updateDriverTourPackIssueStatus } from '../services/driverTourPackOperationsService';
@@ -64,7 +65,7 @@ export default function ToursManager() {
   const [updatingIssueId, setUpdatingIssueId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState('grid');
-  const [currentPage, setCurrentPage] = useState(1);
+  const [requestedPage, setCurrentPage] = useState(1);
   const [syncStatus, setSyncStatus] = useState('syncing');
   const [todayMs, setTodayMs] = useState(getUKCalendarDayEpochMs);
   const itemsPerPage = 12;
@@ -79,8 +80,16 @@ export default function ToursManager() {
   const tourWindowTours = tourWindow.tours;
   const tourWindowStatus = tourWindow.status;
   const queryParam = searchParams.get('q') || '';
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  // Keep the same input mounted during typing. Navigation from outside this input
+  // (including history traversal) must restore the search from the target URL.
+  const searchInputKey = navigationType === 'POP'
+    ? location.key
+    : location.state?.tourSearchInputKey ?? location.key;
   const searchTerm = queryParam;
-  const activeExactTourMatch = exactTourMatch?.query === queryParam.trim() ? exactTourMatch.match : null;
+  const exactQuery = queryParam.trim();
+  const activeExactTourMatch = exactTourMatch?.query === exactQuery ? exactTourMatch.match : null;
   const tours = useMemo(() => {
     if (!activeExactTourMatch) return tourWindowTours;
     const merged = { ...tourWindowTours };
@@ -151,18 +160,14 @@ export default function ToursManager() {
   };
   const handleSearchTermChange = value => {
     const nextSearchTerm = value || '';
-    const currentQueryParam = searchParams.get('q') || '';
     setCurrentPage(1);
-    if (currentQueryParam === nextSearchTerm.trim()) {
-      return;
-    }
     const nextParams = new URLSearchParams(searchParams);
-    if (nextSearchTerm.trim()) {
-      nextParams.set('q', nextSearchTerm.trim());
+    if (nextSearchTerm) {
+      nextParams.set('q', nextSearchTerm);
     } else {
       nextParams.delete('q');
     }
-    setSearchParams(nextParams);
+    setSearchParams(nextParams, { replace: true, state: { ...location.state, tourSearchInputKey: searchInputKey } });
   };
 
   // Shared, bounded operational metadata subscriptions.
@@ -225,20 +230,19 @@ export default function ToursManager() {
   }, [filterDateScope, todayMs]);
   useEffect(() => {
     let cancelled = false;
-    if (!queryParam.trim()) {
+    if (!exactQuery) {
       return () => {
         cancelled = true;
       };
     }
-    const requestedQuery = queryParam.trim();
-    const unsubscribe = subscribeToTourByExactId(db, queryParam, match => {
+    const unsubscribe = subscribeToTourByExactId(db, exactQuery, match => {
       if (!cancelled) setExactTourMatch({
-        query: requestedQuery,
+        query: exactQuery,
         match
       });
     }, () => {
       if (!cancelled) setExactTourMatch({
-        query: requestedQuery,
+        query: exactQuery,
         match: null
       });
     });
@@ -246,24 +250,19 @@ export default function ToursManager() {
       cancelled = true;
       unsubscribe();
     };
-  }, [queryParam]);
+  }, [exactQuery]);
 
   // Filter and search tours
-  const filteredTours = useMemo(() => {
-    return Object.entries(tours).filter(([id, tour]) => {
-      const matchesSearch = id.toLowerCase().includes(searchTerm.toLowerCase()) || tour.name && tour.name.toLowerCase().includes(searchTerm.toLowerCase()) || tour.tourCode && tour.tourCode.toLowerCase().includes(searchTerm.toLowerCase()) || tour.driverName && tour.driverName.toLowerCase().includes(searchTerm.toLowerCase());
-      const isAssigned = tour.driverName && tour.driverName !== 'TBA';
-      const matchesStatus = filterStatus === 'all' || filterStatus === 'assigned' && isAssigned || filterStatus === 'unassigned' && !isAssigned || filterStatus === 'active' && tour.isActive || filterStatus === 'inactive' && !tour.isActive;
-      const isPastTour = hasTourFinished(tour, todayMs);
-      const isExactDeepLink = activeExactTourMatch?.tourId === id && queryParam.trim().length > 0;
-      const matchesDateScope = isExactDeepLink || filterDateScope === 'all' || filterDateScope === 'past' && isPastTour || filterDateScope === 'current' && !isPastTour;
-      return matchesSearch && matchesStatus && matchesDateScope;
-    });
-  }, [tours, searchTerm, filterStatus, filterDateScope, activeExactTourMatch, queryParam, todayMs]);
+  const exactId = activeExactTourMatch?.tour ? activeExactTourMatch.tourId : null;
+  const filteredTours = useMemo(() => selectTourDirectoryEntries(tours, {
+    search: searchTerm, status: filterStatus, dateScope: filterDateScope, todayMs, exactId,
+  }), [tours, searchTerm, filterStatus, filterDateScope, todayMs, exactId]);
 
-  // Pagination
   const totalPages = Math.ceil(filteredTours.length / itemsPerPage);
-  const paginatedTours = filteredTours.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+  const currentPage = Math.min(requestedPage, Math.max(1, totalPages));
+  const paginatedTours = useMemo(() => filteredTours.slice(
+    (currentPage - 1) * itemsPerPage, currentPage * itemsPerPage
+  ), [filteredTours, currentPage]);
 
   // Stats
   const totalTours = Object.keys(tours).length;
@@ -406,6 +405,7 @@ export default function ToursManager() {
     packStatusSnapshot,
     paginatedTours,
     searchTerm,
+    searchInputKey,
     selectedTour,
     selectedTourId,
     setCurrentPage,

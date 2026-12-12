@@ -77,13 +77,6 @@ export const formatTime = (isoString) => {
     return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
 
-export const estimateEtaMinutes = (distanceKm) => {
-    if (!distanceKm) return null;
-    const averageSpeedKmh = 35; // Highland roads are slower; keep ETA conservative
-    const minutes = Math.round((distanceKm / averageSpeedKmh) * 60);
-    return Math.max(minutes, 2); // Never show zero-minute arrivals
-  };
-
 export const getFreshnessConfig = (freshness) => {
     switch (freshness) {
       case 'live':

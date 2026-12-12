@@ -137,7 +137,7 @@ Module._load = function mockLoader(request, parent, isMain) {
   return originalLoad(request, parent, isMain);
 };
 
-const renderScreen = async ({ isDriver = false } = {}) => {
+const renderScreen = async ({ isDriver = false, passengerTrip = null } = {}) => {
   const ItineraryScreen = require('../screens/ItineraryScreen').default;
   let renderer;
   await act(async () => {
@@ -147,6 +147,7 @@ const renderScreen = async ({ isDriver = false } = {}) => {
       tourName: 'Loch Lomond tour',
       startDate: '20/08/2026',
       isDriver,
+      passengerTrip,
       offlineCacheOwnerId: isDriver ? 'D-ONE' : 'BOOKING-ONE',
     }));
   });
@@ -208,4 +209,71 @@ test('a conflicting save keeps the draft intact until the driver explicitly choo
   assert.ok(!allText(renderer.root).includes('A newer itinerary is already live'));
 
   await act(async () => renderer.unmount());
+});
+
+
+test('passenger can preview the first day before departure and see the current day during travel', async () => {
+  const Agenda = require('../components/TodaysAgendaCard').default;
+  const tourData = { startDate: '20/08/2026', itinerary: { days: [
+    { day: 1, content: '09:00 Visit Blair-Atholl; 12:00 Lunch' },
+    { day: 2, content: '09:00 Ferry crossing' },
+  ] } };
+  let opened = 0;
+  const render = day => React.createElement(Agenda, {
+    tourData, nowMs: new Date(2026, 7, day, 12).getTime(), onNudge: () => { opened++; },
+  });
+  let renderer;
+  await act(async () => { renderer = TestRenderer.create(render(19)); });
+  try {
+    assert.ok(allText(renderer.root).includes('You depart tomorrow'));
+    assert.ok(allText(renderer.root).includes('09:00 Visit Blair-Atholl'));
+    assert.ok(allText(renderer.root).includes('12:00 Lunch'));
+    assert.ok(!allText(renderer.root).includes('09:00 Ferry crossing'));
+    renderer.root.findByProps({ accessibilityLabel: 'Day 1 agenda card' }).props.onPress();
+    assert.equal(opened, 1);
+    await act(async () => renderer.update(render(21)));
+    assert.ok(allText(renderer.root).includes('Today’s agenda'));
+    assert.ok(allText(renderer.root).includes('09:00 Ferry crossing'));
+    await act(async () => renderer.update(render(22)));
+    assert.equal(renderer.toJSON(), null);
+  } finally {
+    await act(async () => renderer.unmount());
+  }
+});
+
+test('passenger itinerary search finds individual activities, numbered days and travel dates offline', async () => {
+  const days = Array.from({ length: 10 }, (_, index) => ({
+    day: index + 1, content: `Morning stop ${index + 1}\nAfternoon visit ${index + 1}`,
+  }));
+  days[1].content = '09:00 Visit Blair-Atholl\n12:00 Lunch at hotel';
+  const passengerTrip = {
+    nowMs: new Date(2026, 7, 19, 12).getTime(),
+    parts: { itinerary: { status: 'checked', persisted: true, data: { days } } },
+  };
+  const renderer = await renderScreen({ passengerTrip });
+  const text = () => allText(renderer.root);
+  const search = async query => {
+    const input = renderer.root.findByProps({ accessibilityLabel: 'Search by activity, day or date' });
+    await act(async () => input.props.onChangeText(query));
+  };
+  try {
+    assert.ok(text().includes('Collapse All'));
+    assert.ok(!text().includes('Today'));
+    await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Search itinerary' }).props.onPress());
+    await search('  BLAIR-atholl ');
+    assert.ok(text().includes('09:00 Visit Blair-Atholl'));
+    assert.ok(!text().includes('12:00 Lunch at hotel'));
+    await search('Day 1');
+    assert.ok(text().includes('Morning stop 1'));
+    assert.ok(!text().includes('Morning stop 10'));
+    await search('21/08/2026');
+    assert.ok(text().includes('09:00 Visit Blair-Atholl'));
+    assert.ok(text().includes('12:00 Lunch at hotel'));
+    await search('unpublished stop');
+    assert.ok(text().includes('No Matching Days'));
+    await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Clear itinerary search' }).props.onPress());
+    assert.ok(text().includes('Morning stop 10'));
+  } finally {
+    await act(async () => renderer.unmount());
+  }
 });

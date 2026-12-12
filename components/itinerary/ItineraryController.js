@@ -44,7 +44,7 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
 
   // --- UI STATE ---
   const [cachedItinerary, setCachedItinerary] = useState(null);
-  const [expandAll, setExpandAll] = useState(false);
+  const expandAll = Boolean(itinerary?.days?.length) && itinerary.days.every(day => !collapsedDays[day.day]);
   const [lastSyncedAt, setLastSyncedAt] = useState(sharedItineraryPart?.checkedAtMs || null);
   const [dataSource, setDataSource] = useState(usesPassengerTrip && initialSharedItinerary
     ? ITINERARY_DATA_SOURCE.CACHE : ITINERARY_DATA_SOURCE.NONE);
@@ -332,18 +332,13 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
   useEffect(() => {
     if (!itinerary?.days?.length) return;
     setCollapsedDays((prev) => {
-      if (Object.keys(prev).length > 0 && !expandAll) {
-        const hasAllDays = itinerary.days.every((day) => Object.prototype.hasOwnProperty.call(prev, day.day));
-        if (hasAllDays) return prev;
+      const next = {};
+      for (const day of itinerary.days) {
+        next[day.day] = prev[day.day] ?? Boolean(todaysDayNumber && day.day !== todaysDayNumber);
       }
-
-      const nextState = {};
-      itinerary.days.forEach((day) => {
-        nextState[day.day] = expandAll ? false : (todaysDayNumber ? day.day !== todaysDayNumber : false);
-      });
-      return nextState;
+      return next;
     });
-  }, [itinerary?.days, todaysDayNumber, expandAll]);
+  }, [itinerary?.days, todaysDayNumber]);
 
   // --- DATA LOADING WITH RETRY ---
   const loadItinerary = async ({ showSkeleton = true, retry = 0 } = {}) => {
@@ -501,7 +496,6 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     const nextExpandAll = !expandAll;
     logger.debug('ItineraryScreen', 'Expand all toggled', { tourId, nextExpandAll });
-    setExpandAll(nextExpandAll);
     setCollapsedDays((prev) => {
       const nextState = { ...prev };
       itinerary?.days?.forEach((day) => {
@@ -512,21 +506,6 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
   };
 
   // --- SEARCH FUNCTIONALITY ---
-  const filteredItinerary = useMemo(() => {
-    if (!searchQuery.trim() || !itinerary?.days) return itinerary;
-
-    const query = searchQuery.toLowerCase();
-    const filtered = {
-      ...itinerary,
-      days: itinerary.days.filter(day => {
-        const content = day.content || '';
-        return content.toLowerCase().includes(query);
-      })
-    };
-
-    return filtered;
-  }, [itinerary, searchQuery]);
-
   const toggleSearch = () => {
     logger.debug('ItineraryScreen', 'Search visibility toggled', { tourId, nextVisible: !showSearch });
     setShowSearch(!showSearch);
@@ -570,11 +549,11 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
   };
 
   const {
-    dataToRender, displayTitle, isSearchActive, renderDayRail, renderEmptyState,
+    displayTitle, isSearchActive, renderDayRail, renderEmptyState,
     renderHeaderSummary, renderLoadingSkeleton, renderTimelineForDay, syncAccessibilityLabel,
     syncStatus, timelineItemsByDay, visibleDays,
   } = useItineraryRenderers({
-    beginEditing, checkingForUpdates, dataSource, editedItinerary, errorMessage, filteredItinerary,
+    beginEditing, checkingForUpdates, dataSource, editedItinerary, errorMessage, formatDayLabel,
     formatShortDate, freshnessNow, getDayDate, handleJumpToDay, isDriver, isEditing, itinerary,
     lastSyncedAt, refreshing, searchQuery, setSearchQuery, todaysDayNumber, tourDayContext, tourName,
     passengerTripPart: sharedItineraryPart,
@@ -586,7 +565,7 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
   }
 
   return <ItineraryView {...{
-      beginEditing, collapsedDays, dataSource, dataToRender, displayTitle, editConflict, errorMessage, expandAll,
+      beginEditing, collapsedDays, dataSource, displayTitle, editConflict, errorMessage, expandAll,
       formatDayLabel, formatShortDate, getDayDate, handleAddDay, handleCancelEdit, handleDuplicateDay,
       handleEditDayContent, handleExportToCalendar, handleJumpToDay, handleKeepDraftAfterConflict,
       handleRemoveDay, handleSaveChanges, handleUseLatestItinerary, hasUnsupportedStartDate, isDriver, isEditing,

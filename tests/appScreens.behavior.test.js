@@ -13,6 +13,7 @@ const host = (name) => ({ children, ...props }) => React.createElement(name, pro
 const identity = { principalId: 'passenger:test', stablePassengerId: 'test', authUid: 'test-auth', principalType: 'passenger' };
 const storage = { getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {} };
 let manifestBookings = [];
+let interceptBoardingSave = null;
 let reports = [];
 let enqueued = [];
 let ownerRefreshes = 0;
@@ -41,6 +42,7 @@ nativeMocks.install({ resolveModule(request) {
     MANIFEST_STATUS: { BOARDED: 'BOARDED', PENDING: 'PENDING', NO_SHOW: 'NO_SHOW', PARTIAL: 'PARTIAL' },
     getTourManifest: async () => ({ bookings: manifestBookings, stats: {} }),
     updateManifestBooking: async (_tour, id, statuses) => {
+      if (interceptBoardingSave) return interceptBoardingSave(_tour, id, statuses);
       manifestBookings = manifestBookings.map((booking) => booking.id === id ? { ...booking, status: statuses[0], passengerStatus: statuses } : booking);
       return { status: statuses[0], passengerStatus: statuses };
     },
@@ -169,4 +171,87 @@ test('driver manifest saves a boarding update and offers the next unresolved boo
     await act(async () => view().handleOpenBooking(view().statusFeedback.nextBooking));
     assert.equal(view().selectedBooking.id, 'TEST2');
   } finally { if (renderer) await act(async () => renderer.unmount()); }
+});
+
+test('driver boards in displayed pickup order and skips fully accounted mixed parties', async () => {
+  const party = (id, pickupLocation, pickupTime, status, passengerStatus) => ({
+    id, pickupLocation, pickupTime, status, passengerStatus, hasPassengerStatuses: true,
+    passengerNames: passengerStatus.map((_, index) => `Guest ${index + 1}`),
+  });
+  manifestBookings = [
+    party('MIXED', 'Ayr', '06:00', 'PARTIAL', ['BOARDED', 'NO_SHOW']),
+    party('LATE', 'Edinburgh', '12:00', 'PENDING', ['PENDING']),
+    party('Z-FIRST', 'Glasgow', '08:00', 'PARTIAL', ['BOARDED', 'PENDING']),
+    party('A-OTHER', 'Stirling', '08:00', 'PENDING', ['PENDING']),
+  ];
+  const Screen = require('../components/passenger-manifest/PassengerManifestController').default;
+  const View = require('../components/passenger-manifest/PassengerManifestView').default;
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(Screen, {
+      route: { params: { tourId: 'TEST', actorPrincipalId: 'driver:test', authUid: 'test-auth' } },
+      navigation: { goBack: noop },
+    })); });
+    const view = () => renderer.root.findByType(View).props;
+    assert.equal(view().nextPriorityBooking.id, 'Z-FIRST');
+    assert.equal(view().resolutionStats.unresolved, 3);
+    assert.deepEqual(view().sectionListData.map(({ pickupLocation, waiting, totalPax }) => [pickupLocation, waiting, totalPax]), [
+      ['Glasgow', 1, 2], ['Stirling', 1, 1], ['Edinburgh', 1, 1], ['Ayr', 0, 2],
+    ]);
+    await act(async () => view().setStatusFilter('AWAITING'));
+    assert.deepEqual(view().sectionListData.map(section => section.data[0].id), ['Z-FIRST', 'A-OTHER', 'LATE']);
+    await act(async () => view().handleOpenBooking(view().nextPriorityBooking));
+    await act(async () => view().handleSetAll('BOARDED'));
+    assert.equal(view().statusFeedback.nextBooking.id, 'A-OTHER');
+    assert.match(view().statusFeedback.message, /2 unresolved bookings/);
+    await act(async () => view().setSearchQuery('Edinburgh'));
+    assert.equal(view().nextPriorityBooking.id, 'LATE');
+    assert.equal(view().statusFeedback.nextBooking.id, 'LATE');
+    await act(async () => view().handleOpenBooking(view().statusFeedback.nextBooking));
+    await act(async () => view().handleSetAll('BOARDED'));
+    assert.equal(view().statusFeedback.nextBooking, null);
+    assert.equal(view().sortedFilteredBookings.length, 0);
+    assert.equal(view().totalStats.noShows, 1);
+  } finally { if (renderer) await act(async () => renderer.unmount()); }
+});
+
+test('reassignment closes an open boarding sheet and rejects its late save and callbacks', async () => {
+  const Controller = require('../components/passenger-manifest/PassengerManifestController').default;
+  const View = require('../components/passenger-manifest/PassengerManifestView').default;
+  const screen = tourId => React.createElement(Controller, {
+    route: { params: { authUid: 'phone', actorPrincipalId: 'driver:test', tourId } },
+    navigation: { goBack: noop },
+  });
+  const booking = name => ({ id: 'SHARED', passengerNames: [name], status: 'PENDING', passengerStatus: ['PENDING'] });
+  const writes = [];
+  let renderer, finish;
+  interceptBoardingSave = (...args) => {
+    writes.push(args);
+    return new Promise(resolve => { finish = resolve; });
+  };
+  try {
+    manifestBookings = [booking('First tour')];
+    await act(async () => { renderer = create(screen('FIRST')); });
+    const view = () => renderer.root.findByType(View).props;
+    await act(async () => view().handleOpenBooking(manifestBookings[0]));
+    const oldSheet = view();
+    await act(async () => oldSheet.handleSetAll('BOARDED'));
+    assert.equal(view().actionLoading, true);
+    manifestBookings = [booking('Second tour')];
+    await act(async () => renderer.update(screen('SECOND')));
+    assert.equal(view().selectedBooking, null);
+    assert.equal(view().modalVisible, false);
+    assert.equal(view().actionLoading, false);
+    await act(async () => oldSheet.handleSetAll('NO_SHOW'));
+    assert.equal(writes.length, 1);
+    await act(async () => view().handleOpenBooking(manifestBookings[0]));
+    await act(async () => finish({ status: 'BOARDED', passengerStatus: ['BOARDED'] }));
+    assert.equal(view().selectedBooking.passengerNames[0], 'Second tour');
+    assert.equal(view().modalVisible, true);
+    assert.equal(view().statusFeedback, null);
+    assert.equal(view().manifestData.bookings[0].status, 'PENDING');
+  } finally {
+    interceptBoardingSave = null;
+    if (renderer) await act(async () => renderer.unmount());
+  }
 });

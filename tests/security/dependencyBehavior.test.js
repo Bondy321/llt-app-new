@@ -68,27 +68,46 @@ for (const copy of installed) {
       setImmediate(()=>assert.equal(sprintf('%.101f',1),sprintf('%.100f',1)));
     `));
   }
-  if (copy.package === 'node-forge') {
-    test(`${copy.location}: valid RSA signatures work and signed nested garbage is rejected`, () => run(copy.location, `
-      const {generateKeyPairSync}=require('node:crypto');
-      const {privateKey}=generateKeyPairSync('rsa',{modulusLength:1024,publicExponent:3});
-      const key=library.pki.privateKeyFromPem(privateKey.export({type:'pkcs1',format:'pem'}));
-      const pub=library.pki.setRsaPublicKey(key.n,key.e),a=library.asn1;
-      const make=(type,constructed,value)=>a.create(a.Class.UNIVERSAL,type,constructed,value);
-      const md=library.md.sha256.create().update('synthetic local regression');
-      const digest=md.digest().getBytes();
-      assert.equal(pub.verify(digest,key.sign(md)),true);
-      assert.equal(pub.verify(library.md.sha256.create().update('different').digest().getBytes(),key.sign(md)),false);
-      const oid=make(a.Type.OID,false,a.oidToDer(library.oids.sha256).getBytes());
-      const nil=make(a.Type.NULL,false,''); const garbage=make(a.Type.OCTETSTRING,false,'garbage');
-      for(const algorithm of [[oid],[oid,nil]]) {
-        const der=a.toDer(make(a.Type.SEQUENCE,true,[make(a.Type.SEQUENCE,true,algorithm),make(a.Type.OCTETSTRING,false,digest)])).getBytes();
-        assert.equal(pub.verify(digest,key.sign(der,'NONE')),true);
-      }
-      for(const algorithm of [[oid,garbage],[oid,nil,garbage],[oid,nil,nil]]) {
-        const der=a.toDer(make(a.Type.SEQUENCE,true,[make(a.Type.SEQUENCE,true,algorithm),make(a.Type.OCTETSTRING,false,digest)])).getBytes();
-        assert.throws(()=>pub.verify(digest,key.sign(der,'NONE')),/valid RSASSA/);
-      }
-    `));
-  }
 }
+
+test('upstream Forge verifies RSA signatures and rejects malformed signatures', () => run('node_modules/node-forge', `
+  const {generateKeyPairSync}=require('node:crypto');
+  const {privateKey}=generateKeyPairSync('rsa',{modulusLength:1024,publicExponent:3});
+  const key=library.pki.privateKeyFromPem(privateKey.export({type:'pkcs1',format:'pem'}));
+  const pub=library.pki.setRsaPublicKey(key.n,key.e),a=library.asn1;
+  const make=(type,constructed,value)=>a.create(a.Class.UNIVERSAL,type,constructed,value);
+  const md=library.md.sha256.create().update('synthetic local regression');
+  const digest=md.digest().getBytes();
+  assert.equal(pub.verify(digest,key.sign(md)),true);
+  assert.equal(pub.verify(library.md.sha256.create().update('different').digest().getBytes(),key.sign(md)),false);
+  const oid=make(a.Type.OID,false,a.oidToDer(library.oids.sha256).getBytes());
+  const nil=make(a.Type.NULL,false,''); const garbage=make(a.Type.OCTETSTRING,false,'garbage');
+  for(const algorithm of [[oid],[oid,nil]]) {
+    const der=a.toDer(make(a.Type.SEQUENCE,true,[make(a.Type.SEQUENCE,true,algorithm),make(a.Type.OCTETSTRING,false,digest)])).getBytes();
+    assert.equal(pub.verify(digest,key.sign(der,'NONE')),true);
+  }
+  for(const algorithm of [[oid,garbage],[oid,nil,garbage],[oid,nil,nil]]) {
+    const der=a.toDer(make(a.Type.SEQUENCE,true,[make(a.Type.SEQUENCE,true,algorithm),make(a.Type.OCTETSTRING,false,digest)])).getBytes();
+    assert.throws(()=>pub.verify(digest,key.sign(der,'NONE')),/valid RSASSA/);
+  }
+`));
+
+test('Expo can import a PEM key, validate its certificate and sign update bytes', () => {
+  const signing = require('@expo/code-signing-certificates');
+  const crypto = require('node:crypto');
+  const keys = signing.convertKeyPairToPEM(signing.generateKeyPair());
+  const keyPair = signing.convertKeyPairPEMToKeyPair(keys);
+  const certificate = signing.generateSelfSignedCodeSigningCertificate({
+    keyPair,
+    validityNotBefore: new Date(Date.now() - 60_000),
+    validityNotAfter: new Date(Date.now() + 60_000),
+    commonName: 'LLT signing compatibility test',
+  });
+  const pem = signing.convertCertificateToCertificatePEM(certificate);
+  const decoded = signing.convertCertificatePEMToCertificate(pem);
+  signing.validateSelfSignedCertificate(decoded, keyPair);
+  const payload = Buffer.from('synthetic update');
+  const signature = Buffer.from(signing.signBufferRSASHA256AndVerify(keyPair.privateKey, decoded, payload), 'base64');
+  assert.equal(crypto.verify('sha256', payload, keys.publicKeyPEM, signature), true);
+  assert.equal(crypto.verify('sha256', Buffer.from('different update'), keys.publicKeyPEM, signature), false);
+});

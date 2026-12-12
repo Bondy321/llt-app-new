@@ -117,6 +117,13 @@ jobs:
       - run: npm ci
       - run: npm run test:mobile
 
+      - name: Bundle the iOS and Android apps with the installed Expo CLI
+        env:
+          NODE_ENV: production
+          EXPO_NO_DOTENV: '1'
+          EXPO_NO_TELEMETRY: '1'
+        run: ./node_modules/.bin/expo export --platform ios --platform android --max-workers 2 --output-dir "$RUNNER_TEMP/llt-mobile-export"
+
   functions-tests:
     name: Functions tests (Node 22)
     runs-on: ubuntu-24.04

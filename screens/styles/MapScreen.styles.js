@@ -256,9 +256,6 @@ export default function createMapScreenStyles({ StyleSheet, COLORS, Platform }) 
     borderRadius: 14,
     gap: 10,
   },
-  metricCardAccent: {
-    backgroundColor: COLORS.coralAccent,
-  },
   metricTextContainer: {
     flex: 1,
   },
