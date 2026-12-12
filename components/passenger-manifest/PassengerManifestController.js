@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import PassengerManifestView from './PassengerManifestView';
 import usePassengerManifestPresentation, { computeStats, getUnresolvedBookingCount } from './usePassengerManifestPresentation';
-import { Alert, Linking, Keyboard } from 'react-native';
+import { Alert, Keyboard } from 'react-native';
 import { getTourManifest, updateManifestBooking, MANIFEST_STATUS } from '../../services/bookingServiceRealtime';
 import offlineSyncService from '../../services/offlineSyncService';
 import * as driverManifestCache from '../../services/driverManifestCacheService';
@@ -12,7 +12,7 @@ import { summarizeManifestQueue } from './manifestQueuePresentation';
 import useManifestStatusFeedback from './useManifestStatusFeedback';
 const { normalizeSyncState } = require('../../utils/manifestSyncState');
 const { normalizeTourId } = require('../../services/tourIdentityService');
-const { toTelephoneUrl } = require('../../utils/bookingLeadPhone');
+import { callBookingLead } from './callBookingLead';
 export default function PassengerManifestController(props) {
   const { tourId, actorPrincipalId, authUid, offlineCacheOwnerId, sessionGeneration = 0 } = props.route.params;
   const scopeKey = JSON.stringify([authUid, actorPrincipalId, normalizeTourId(tourId), offlineCacheOwnerId, sessionGeneration]);
@@ -229,21 +229,9 @@ function ScopedManifest({ route, navigation, driverTourPack = null, isConnected 
   };
 
   const handlePhoneBooking = () => {
-    const telephoneUrl = toTelephoneUrl(selectedBookingPhone);
-    if (!mountedRef.current || !telephoneUrl || !selectedBooking) return;
-
-    logger.info('PassengerManifest', 'Booking lead phone handoff started', {
-      tourId,
-      bookingRef: maskIdentifier(selectedBooking.id),
-    });
-    Linking.openURL(telephoneUrl).catch((error) => {
-      logger.warn('PassengerManifest', 'Booking lead phone handoff failed', {
-        tourId,
-        bookingRef: maskIdentifier(selectedBooking.id),
-        error: error?.message || String(error),
-      });
-      Alert.alert('Phone unavailable', 'The phone app could not be opened. Please try again.');
-    });
+    if (mountedRef.current && selectedBooking) {
+      callBookingLead(tourId, selectedBooking.id, selectedBookingPhone, mountedRef);
+    }
   };
 
   const submitUpdate = async (passengerStatuses) => {
