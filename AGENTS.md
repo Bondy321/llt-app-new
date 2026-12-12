@@ -78,7 +78,7 @@ Functions:
 
 - Cloud Functions Gen 2 only
 - Node runtime target `22`
-- Node security floor: `22.23.4` for Functions verification; `24.22.1` for CI/EAS tooling. Run `node scripts/security/nodeRuntimeTrust.js` before dependency installation or release tools. It checks the executable and bundled/effective CA stores; a managed `nodejs22` label alone is not deployed patch evidence. See `docs/dependency-security-patches.md`.
+- Node security floor: `22.24.0` for Functions verification; `24.24.0` for CI/EAS tooling. Run `node scripts/security/nodeRuntimeTrust.js` before dependency installation or release tools. It checks the executable and bundled/effective CA stores; a managed `nodejs22` label alone is not deployed patch evidence. See `docs/dependency-security-patches.md`.
 - `firebase-functions 7.4.0` (lockfile resolution)
 - `firebase-admin 13.10.0` (lockfile resolution)
 - `expo-server-sdk 4.0.0` (lockfile resolution)

@@ -6,7 +6,7 @@ const { X509Certificate } = require('node:crypto');
 
 // Node's October 21, 2026 release also blocks compromised intermediate keys.
 // Removing a root alone is not a substitute for the patched executable.
-const MINIMUM_NODE_VERSIONS = Object.freeze({ 22: '22.23.4', 24: '24.22.1' });
+const MINIMUM_NODE_VERSIONS = Object.freeze({ 22: '22.24.0', 24: '24.24.0' });
 const EMSIGN_G3_SHA256 = '86A1ECBA089C4A8D3BBE2734C612BA341D813E043CF9E8A862CD5C57A36BBE6B';
 
 const assertNodeVersion = (version) => {

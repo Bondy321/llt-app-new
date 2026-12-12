@@ -13,10 +13,10 @@ const compromisedRoot = fs.readFileSync(path.join(__dirname, 'fixtures/emsign-ec
 const safeRoot = tls.rootCertificates.find((pem) => pem.trim() !== compromisedRoot.trim());
 
 test('only stable supported majors at or above their security floor pass', () => {
-  for (const version of ['22.23.4', 'v22.24.0', '24.22.1', '24.23.0']) {
+  for (const version of ['22.24.0', 'v22.24.1', '24.24.0', '24.25.0']) {
     assert.doesNotThrow(() => assertNodeVersion(version), version);
   }
-  for (const version of ['22.23.3', '24.22.0', '24.19.0', '20.99.0', '26.12.1', '24.22.1-rc.1', '24', null]) {
+  for (const version of ['22.23.4', '24.23.0', '24.19.0', '20.99.0', '26.12.1', '24.24.0-rc.1', '24', null]) {
     assert.throws(() => assertNodeVersion(version), undefined, String(version));
   }
 });
@@ -29,7 +29,7 @@ test('actual compromised certificate is rejected while ordinary certificates rem
 });
 
 test('a patched executable cannot mask an unsafe effective or bundled trust store', () => {
-  const options = { version: '24.22.1', environment: {}, bundled: [safeRoot], effective: [safeRoot] };
+  const options = { version: '24.24.0', environment: {}, bundled: [safeRoot], effective: [safeRoot] };
   assert.equal(assertNodeRuntimeTrust(options).effectiveCertificates, 1);
   assert.throws(() => assertNodeRuntimeTrust({ ...options, effective: [compromisedRoot] }), /effective CA/u);
   assert.throws(() => assertNodeRuntimeTrust({ ...options, bundled: [compromisedRoot] }), /bundled CA/u);
@@ -48,7 +48,7 @@ test('every CI/release job verifies its explicitly selected runtime before npm o
       assert.ok(selection >= 0, `${name}: every executable job selects a verified runtime`);
       const guard = job.indexOf('run: node scripts/security/nodeRuntimeTrust.js');
       assert.ok(guard > selection, name);
-      assert.match(job.slice(selection, guard), /node-version: '(?:22\.23\.4|24\.22\.1)'/u);
+      assert.match(job.slice(selection, guard), /node-version: '(?:22\.24\.0|24\.24\.0)'/u);
       assert.doesNotMatch(job.slice(0, guard), /run: (?:npm |node )/u, name);
     }
   }
@@ -93,8 +93,8 @@ test('workflow bootstrap never invokes JavaScript actions or persists checkout c
 test('shell Node bootstrap authenticates fixed archive bytes before extraction and execution', () => {
   const root = path.resolve(__dirname, '../..');
   const bootstrap = fs.readFileSync(path.join(root, '.github/actions/verified-node/bootstrap.sh'), 'utf8');
-  assert.match(bootstrap, /22\.23\.4\) digest=1805bcd35e6815559bd2eb97db438d3fdb0eb3a5e6a977b7c1badca76337e9ce/u);
-  assert.match(bootstrap, /24\.22\.1\) digest=6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6/u);
+  assert.match(bootstrap, /22\.24\.0\) digest=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2/u);
+  assert.match(bootstrap, /24\.24\.0\) digest=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17/u);
   assert.match(bootstrap, /Unreviewed Node version requested.*exit 1/u);
   assert.match(bootstrap, /mktemp -d "\$RUNNER_TEMP\/llt-node\./u);
   assert.match(bootstrap, /--proto '=https' --proto-redir '=https'.*--fail/u);
@@ -132,7 +132,7 @@ test('real Bash bootstrap rejects corrupt downloaded bytes before extraction and
       LLT_CURL_ARGUMENTS: unixPath(path.join(directory, 'curl-arguments')),
       LLT_EXTRACTED: unixPath(path.join(directory, 'extracted')),
       LLT_BOOTSTRAP: script,
-      LLT_NODE_VERSION: '24.22.1',
+      LLT_NODE_VERSION: '24.24.0',
       NODE_TLS_REJECT_UNAUTHORIZED: '1',
     };
     const execute = (overrides = {}) => spawnSync(bash, ['-c', 'export PATH="$LLT_FIXTURE_BIN:$PATH"; bash "$LLT_BOOTSTRAP"'], {
@@ -145,7 +145,7 @@ test('real Bash bootstrap rejects corrupt downloaded bytes before extraction and
     assert.equal(fs.existsSync(path.join(directory, 'extracted')), false);
     assert.equal(fs.existsSync(path.join(directory, 'github-path')), false);
     const curlArguments = fs.readFileSync(path.join(directory, 'curl-arguments'), 'utf8');
-    assert.match(curlArguments, /https:\/\/nodejs\.org\/dist\/v24\.22\.1\/node-v24\.22\.1-linux-x64\.tar\.xz/u);
+    assert.match(curlArguments, /https:\/\/nodejs\.org\/dist\/v24\.24\.0\/node-v24\.24\.0-linux-x64\.tar\.xz/u);
     assert.match(curlArguments, /--proto\n=https\n--proto-redir\n=https/u);
     fs.unlinkSync(path.join(directory, 'curl-arguments'));
     const unsupported = execute({ LLT_NODE_VERSION: '24.21.0' });
@@ -174,7 +174,7 @@ test('all EAS build profiles inherit a patched runtime and check it before insta
       cursor = eas.build[cursor].extends;
       assert.ok(eas.build[cursor], `${name} must inherit an explicit runtime`);
     }
-    assert.equal(eas.build[cursor].node, '24.22.1');
+    assert.equal(eas.build[cursor].node, '24.24.0');
   }
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.match(manifest.scripts['eas-build-pre-install'], /^node scripts\/security\/nodeRuntimeTrust\.js && /u);

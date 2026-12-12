@@ -6,7 +6,7 @@
   },
   "build": {
     "base": {
-      "node": "24.22.1",
+      "node": "24.24.0",
       "env": {
         "EXPO_PUBLIC_DRIVER_TOUR_PACK_TESTFLIGHT": "false"
       }

@@ -131,7 +131,7 @@ Official implementation references checked against the installed API:
 
 - [ ] Final app and importer PR heads pass every required gate, with exact logs and
   counts. CI uses Bash-only checkout and local composite actions: checksum-pinned
-  Node 24.22.1/22.23.4 passes the unchanged certificate-trust guard before installs.
+  Node 24.24.0/22.24.0 passes the unchanged certificate-trust guard before installs.
   No JavaScript action runtime is invoked and no provider-owned binary is modified;
   this avoids that runtime, without claiming GitHub has patched it. Confirm the
   exact event SHA, all six app checks, and importer fresh pinned-container

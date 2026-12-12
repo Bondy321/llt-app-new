@@ -25,8 +25,8 @@ and explicit publication prerequisites remain unchanged.
 
 Node hashes are pinned in `bootstrap.sh` from the official release manifests:
 
-- https://nodejs.org/dist/v22.23.4/SHASUMS256.txt
-- https://nodejs.org/dist/v24.22.1/SHASUMS256.txt
+- https://nodejs.org/dist/v22.24.0/SHASUMS256.txt
+- https://nodejs.org/dist/v24.24.0/SHASUMS256.txt
 
 Archives are checked before extraction or execution, and installed only in a
 new directory beneath `RUNNER_TEMP`. Normal HTTPS verification remains enabled.
