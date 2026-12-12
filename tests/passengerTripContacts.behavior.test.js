@@ -105,6 +105,7 @@ test('web coach directions follow publication, withdrawal and tour changes while
     assert.equal(button(renderer, label), undefined);
     await publish(second, record);
     await act(async () => second.error(new Error('permission denied')));
+    await publish(second, record);
     assert.equal(button(renderer, label), undefined);
     const retry = renderer.root.findAll(n => n.type === 'TouchableOpacity' && n.findAll(child => child.children.includes('Retry coach location')).length)[0];
     await act(async () => retry.props.onPress());

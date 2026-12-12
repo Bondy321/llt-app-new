@@ -49,13 +49,14 @@ export default function CoachTrackingView({ feed, nowMs, demo = false, onDemoCha
   const onSelect = useCallback(tourId => change('tour', tourId), [change]);
   const prepared = feed.status?.schemaVersion === 1 && feed.status?.state === 'ready';
   const loading = !feed.loaded && !feed.error;
+  const confirmed = feed.loaded && !feed.error && feed.connected && prepared && feed.complete && !invalidRows;
   const connection = demo ? 'Sample data' : feed.error ? 'Feed error' : !feed.connected ? (loading ? 'Connecting…' : 'Offline')
-    : !prepared ? 'Setup pending' : !feed.complete ? 'Loading fleet…' : 'Connected';
+    : !prepared ? 'Setup pending' : feed.capped || invalidRows ? 'Partial coverage' : !feed.complete ? 'Loading fleet…' : 'Connected';
   return <Stack gap="lg" className="coach-workspace">
     <Group justify="space-between" align="flex-start" gap="md">
       <div><Group gap="sm"><IconBus size={28} color="#007DC3" /><Title order={1} size="h2">Track Coaches</Title></Group>
         <Text c="dimmed" size="sm" mt={5}>Live tour positions, current driver assignments and sharing status.</Text></div>
-      <Group gap="sm"><Badge size="lg" variant="light" color={demo ? 'orange' : feed.connected && prepared && !feed.error ? 'teal' : 'gray'}>{connection}</Badge>
+      <Group gap="sm"><Badge size="lg" variant="light" color={demo ? 'orange' : confirmed ? 'teal' : 'gray'}>{connection}</Badge>
         <Button variant={demo ? 'filled' : 'default'} color={demo ? 'orange' : undefined} leftSection={<IconPresentation size={16} />}
           onClick={() => onDemoChange(!demo)}>{demo ? 'Return to live tracking' : 'Demo mode'}</Button>
         {demo ? <Button variant="default" onClick={() => onDemoChange(true)}>Restart demo</Button> : null}
@@ -66,7 +67,7 @@ export default function CoachTrackingView({ feed, nowMs, demo = false, onDemoCha
       {[['Tours in feed', rows.length, 'Includes assigned tours without a position'], ['Live positions', live, 'Updated within four minutes'],
         ['Updates to check', attention, 'Recent, stale or low accuracy'], ['No live position', noPosition, 'Not shared, fixed pickup only or expired']].map(([label, count, hint], index) =>
         <Paper key={label} p="md" withBorder radius="md" className={`coach-summary-item coach-summary-item--${index}`}><Text size="sm" c="dimmed">{label}</Text>
-          <Text className="coach-summary-number" fw={700}>{loading ? '—' : count.toLocaleString()}</Text><Text size="xs" c="dimmed">{hint}</Text></Paper>)}
+          <Text className="coach-summary-number" fw={700}>{!confirmed && !count ? '—' : count.toLocaleString()}</Text><Text size="xs" c="dimmed">{hint}</Text></Paper>)}
     </div>
     <Paper withBorder p="md" radius="md"><Group align="flex-end" gap="md">
       <TextInput label="Find a tour or driver" placeholder="Tour name, code or assigned driver" value={search} maxLength={100}
@@ -82,7 +83,7 @@ export default function CoachTrackingView({ feed, nowMs, demo = false, onDemoCha
       <Paper ref={detailsElement} withBorder radius="md"><CoachTourDetails row={selected} onClose={() => change('tour', '')} /></Paper></div>
       : selected ? <Paper ref={detailsElement} withBorder radius="md"><CoachTourDetails row={selected} onClose={() => change('tour', '')} /></Paper> : null}
     <CoachTourList rows={filtered} totalRows={rows.length} selectedTour={selected?.tourId} currentPage={currentPage}
-      onPageChange={setPage} onSelect={onSelect} loading={loading} error={feed.error} filtered={Boolean(search || status !== 'all')}
+      onPageChange={setPage} onSelect={onSelect} confirmed={confirmed} filtered={Boolean(search || status !== 'all')}
       onClearFilters={() => {
         setParams(previous => { const next = new URLSearchParams(previous); ['q', 'status', 'tour'].forEach(key => next.delete(key)); return next; }, { replace: true });
         setPage(1);

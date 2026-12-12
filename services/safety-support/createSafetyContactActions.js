@@ -62,19 +62,8 @@ export default function createSafetyContactActions(context) {
     }
   };
 
-  const openDialer = async (phone) => {
-    if (!phone) {
-      logger.warn('SafetySupportScreen', 'Dialer blocked without phone', { mode, tourId });
-      Alert.alert('Contact unavailable', 'No phone number is configured for this tour.');
-      return;
-    }
-    const sanitized = phone.replace(/[^+\d]/g, '');
-    if (!sanitized || !hasDialableDigits(sanitized)) {
-      logger.warn('SafetySupportScreen', 'Dialer blocked with invalid phone', { mode, tourId });
-      Alert.alert('Contact unavailable', 'No valid phone number is configured for this tour.');
-      return;
-    }
-    logger.info('SafetySupportScreen', 'Dialer opened', {
+  const launchDialer = async (sanitized) => {
+    logger.info('SafetySupportScreen', 'Dialer requested', {
       mode,
       tourId,
       phoneLength: sanitized.length,
@@ -92,6 +81,16 @@ export default function createSafetyContactActions(context) {
     }
   };
 
+  const openDialer = (phone) => {
+    const sanitized = typeof phone === 'string' ? phone.replace(/[^+\d]/g, '') : '';
+    if (!sanitized || !hasDialableDigits(sanitized)) {
+      logger.warn('SafetySupportScreen', 'Dialer blocked with invalid phone', { mode, tourId });
+      Alert.alert('Contact unavailable', 'No valid phone number is configured for this tour.');
+      return;
+    }
+    return launchDialer(sanitized);
+  };
+
   const confirmEmergencyCall = () => {
     logger.warn('SafetySupportScreen', 'Emergency call confirmation opened', {
       mode,
@@ -106,7 +105,8 @@ export default function createSafetyContactActions(context) {
         {
           text: `Call ${emergencyNumber}`,
           style: 'destructive',
-          onPress: () => openDialer(emergencyNumber),
+          // The app's emergency short code requires confirmation, not contact validation.
+          onPress: () => launchDialer(emergencyNumber),
         },
       ]
     );
@@ -148,6 +148,7 @@ export default function createSafetyContactActions(context) {
     setRequestingDriverCall(false);
 
     if (result?.success) {
+      if (result.queued) void checkOfflineQueue();
       logger.info('SafetySupportScreen', 'Driver callback request sent', {
         tourId,
         queued: Boolean(result.queued),

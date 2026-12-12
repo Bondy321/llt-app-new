@@ -12,23 +12,43 @@ export function useCoachTrackingFeed(enabled = true) {
     if (!enabled) return undefined;
     let active = true;
     let failed = false;
-    let receivedRows = false;
-    const patch = value => { if (active) setFeed(previous => ({ ...previous, ...value })); };
+    let receivedStatus = false;
+    let finishedRows = false;
+    let timer;
+    const patch = value => {
+      if (active && !failed) setFeed(previous => ({ ...previous, ...value }));
+    };
+    const fail = error => {
+      if (!active || failed) return;
+      clearTimeout(timer);
+      patch({ ...initial, error, loaded: true });
+      failed = true;
+    };
+    const awaitProgress = () => {
+      clearTimeout(timer);
+      if (finishedRows && receivedStatus) return;
+      timer = setTimeout(() => fail('The tracking feed did not finish loading. Check your connection and retry.'), 25_000);
+    };
+    awaitProgress();
     const unsubscribe = subscribeCoachTracking(db, {
-      onRows: value => { if (!failed) { receivedRows = true; patch({ ...value, loaded: true }); } },
-      onStatus: status => { if (!failed) patch({ status }); },
+      onRows: value => {
+        if (!active || failed) return;
+        finishedRows = value.complete || value.capped;
+        patch({ ...value, loaded: true });
+        // Each larger query has its own deadline. A partial snapshot alone
+        // cannot prove that the remaining fleet or readiness state arrived.
+        if (!finishedRows || receivedStatus) awaitProgress();
+      },
+      onStatus: status => {
+        if (!active || failed) return;
+        receivedStatus = true;
+        patch({ status });
+        if (finishedRows) clearTimeout(timer);
+      },
       onConnection: connected => patch({ connected }),
       onClock: clockOffset => patch({ clockOffset }),
-      // Permission/subscription errors clear cached rows. Connectivity loss
-      // alone may retain stale, explicitly labelled information.
-      onError: error => { failed = true; patch({ error, rows: {}, loaded: true, complete: false }); },
+      onError: fail,
     });
-    const timer = setTimeout(() => {
-      if (!receivedRows && !failed) {
-        failed = true;
-        patch({ error: 'The tracking feed did not respond. Check your connection and retry.', rows: {}, loaded: true, complete: false });
-      }
-    }, 25_000);
     return () => { active = false; clearTimeout(timer); unsubscribe(); };
   }, [attempt, enabled]);
   const retry = useCallback(() => { setFeed(initial); setAttempt(value => value + 1); }, []);

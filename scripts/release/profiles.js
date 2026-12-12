@@ -1,6 +1,6 @@
 'use strict';
 
-const EXPO_CLI_VERSION = '55.0.36';
+const EXPO_CLI_VERSION = '55.0.37';
 const EAS_CLI_VERSION = '22.6.0';
 
 const UPDATE_TARGETS = Object.freeze({

@@ -172,6 +172,20 @@ export default function MapScreenView({
     );
   };
 
+  const pickupDirections = primaryPickup.destination ? (
+    <TouchableOpacity
+      style={styles.pickupDirectionsButton}
+      onPress={handlePickupDirections}
+      activeOpacity={0.85}
+      accessibilityLabel="Directions to your booked pickup"
+      accessibilityHint={`${primaryPickup.location || primaryPickup.address}${primaryPickup.formattedDate ? ` on ${primaryPickup.formattedDate}` : ''}`}
+      accessibilityRole="button"
+    >
+      <MaterialCommunityIcons name="map-marker-path" size={18} color={COLORS.white} />
+      <Text style={styles.pickupDirectionsButtonText}>Directions to your pickup</Text>
+    </TouchableOpacity>
+  ) : null;
+
   return (
     <SafeAreaView style={styles.safeArea}>
       {/* Header */}
@@ -283,24 +297,27 @@ export default function MapScreenView({
             >
               <View style={styles.infoCard}>
                 {errorMsg ? (
-                  <View style={styles.errorContent}>
-                    <View style={styles.errorIconContainer}>
-                      <MaterialCommunityIcons name="alert-circle" size={32} color={COLORS.errorRed} />
+                  <>
+                    <View style={styles.errorContent}>
+                      <View style={styles.errorIconContainer}>
+                        <MaterialCommunityIcons name="alert-circle" size={32} color={COLORS.errorRed} />
+                      </View>
+                      <View style={styles.errorTextContainer}>
+                        <Text style={styles.errorTitle}>Location Error</Text>
+                        <Text style={styles.errorMessage}>{errorMsg}</Text>
+                        <TouchableOpacity
+                          style={styles.contactButton}
+                          onPress={() => setSubscriptionRetryKey((value) => value + 1)}
+                          accessibilityLabel="Retry driver location connection"
+                          accessibilityRole="button"
+                        >
+                          <MaterialCommunityIcons name="refresh" size={18} color={COLORS.primaryBlue} />
+                          <Text style={styles.contactButtonText}>Retry</Text>
+                        </TouchableOpacity>
+                      </View>
                     </View>
-                    <View style={styles.errorTextContainer}>
-                      <Text style={styles.errorTitle}>Location Error</Text>
-                      <Text style={styles.errorMessage}>{errorMsg}</Text>
-                      <TouchableOpacity
-                        style={styles.contactButton}
-                        onPress={() => setSubscriptionRetryKey((value) => value + 1)}
-                        accessibilityLabel="Retry driver location connection"
-                        accessibilityRole="button"
-                      >
-                        <MaterialCommunityIcons name="refresh" size={18} color={COLORS.primaryBlue} />
-                        <Text style={styles.contactButtonText}>Retry</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
+                    {pickupDirections}
+                  </>
                 ) : driverHasLocation ? (
                   <>
                     {/* Status Header */}
@@ -432,27 +449,18 @@ export default function MapScreenView({
                     </View>
                     <View style={styles.waitingTextContainer}>
                       <Text style={styles.waitingTitle}>
-                        {hasExpiredLiveLocation ? 'Live Location Expired' : 'Awaiting Location'}
+                        {connectionStatus === 'offline' ? 'Coach location offline'
+                          : hasExpiredLiveLocation ? 'Live Location Expired' : 'Awaiting Location'}
                       </Text>
                       <Text style={styles.waitingMessage}>
-                        {hasExpiredLiveLocation
+                        {connectionStatus === 'offline'
+                          ? 'Reconnect to see the latest coach location.'
+                          : hasExpiredLiveLocation
                           ? 'The last live update is too old to navigate to safely. This screen will update automatically when the driver shares again.'
                           : 'No pickup point is live yet. As soon as the driver shares one, this map will update automatically.'}
                       </Text>
                     </View>
-                    {primaryPickup.destination ? (
-                      <TouchableOpacity
-                        style={styles.pickupDirectionsButton}
-                        onPress={handlePickupDirections}
-                        activeOpacity={0.85}
-                        accessibilityLabel="Directions to your booked pickup"
-                        accessibilityHint={`${primaryPickup.location || primaryPickup.address}${primaryPickup.formattedDate ? ` on ${primaryPickup.formattedDate}` : ''}`}
-                        accessibilityRole="button"
-                      >
-                        <MaterialCommunityIcons name="map-marker-path" size={18} color={COLORS.white} />
-                        <Text style={styles.pickupDirectionsButtonText}>Directions to your pickup</Text>
-                      </TouchableOpacity>
-                    ) : null}
+                    {pickupDirections}
                     <TouchableOpacity
                       style={styles.contactButton}
                       onPress={handleCallDriver}

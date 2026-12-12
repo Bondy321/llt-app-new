@@ -112,3 +112,16 @@ test('automatic OTA planning happens before the production environment and prese
   assert.match(source, /scripts\/release\/planEasUpdate\.js/u);
   assert.match(source, /npm run update:testflight/u);
 });
+
+test('Functions dependencies can be installed from the standalone deployment directory', () => {
+  const manifest = JSON.parse(read('functions/package.json'));
+  const { packages } = JSON.parse(read('functions/package-lock.json'));
+  assert.deepEqual(packages[''].dependencies, manifest.dependencies);
+  for (const [location, entry] of Object.entries(packages)) {
+    assert.ok(!location.split('/').includes('..'), location);
+    if (entry.link) {
+      assert.ok(!path.isAbsolute(entry.resolved) && !entry.resolved.split('/').includes('..'),
+        'Linked dependency escapes the Functions source directory: ' + location);
+    }
+  }
+});

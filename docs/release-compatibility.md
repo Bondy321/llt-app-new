@@ -72,7 +72,7 @@ Node patch and changes combined with mobile JavaScript. This prevents a tooling
 security fix from publishing pending mobile changes automatically.
 
 The SDK-local Expo CLI is locked through `package-lock.json`; release workflows pin EAS CLI to
-`22.6.0` in `eas.json` and every release workflow. The 1.1.1 production and
+`22.6.0` in `eas.json` and every release workflow. The 1.1.2 production and
 TestFlight contracts require native App Check and enabled passenger snapshots.
 Provider registration and matching native binaries must be verified before
 deployment; disabled protection cannot satisfy the release validator. See the

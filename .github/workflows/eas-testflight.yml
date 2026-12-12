@@ -102,10 +102,10 @@ jobs:
           LLT_CHECKOUT_TOKEN: ${{ github.token }}
         run: bash .github/actions/verified-node/verify-main.sh
 
-      - name: Install checksum-verified Node 24.22.1 without JavaScript actions
+      - name: Install checksum-verified Node 24.24.0 without JavaScript actions
         uses: ./.github/actions/verified-node
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
 
       - name: Verify Node certificate-security baseline
         run: node scripts/security/nodeRuntimeTrust.js
@@ -376,10 +376,10 @@ jobs:
             echo "::notice::No App Store Connect API key secrets were provided; EAS Submit will use App Store Connect credentials configured in EAS, if available."
           fi
 
-      - name: Install checksum-verified Node 24.22.1 without JavaScript actions
+      - name: Install checksum-verified Node 24.24.0 without JavaScript actions
         uses: ./.github/actions/verified-node
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
 
       - name: Verify Node certificate-security baseline
         run: node scripts/security/nodeRuntimeTrust.js

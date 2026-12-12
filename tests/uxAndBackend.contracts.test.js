@@ -840,7 +840,7 @@ test('Static contract: production binary EAS workflows gate release on mobile/ba
     const source = readText(relativePath);
     const workflowLines = source.split(/\r?\n/).map((line) => line.trim());
 
-    assert.match(source, /node-version:\s*'24\.22\.1'/);
+    assert.match(source, /node-version:\s*'24\.24\.0'/);
     assert.match(source, /npm --prefix functions ci/);
     assert.match(source, /uses: \.\/\.github\/actions\/runner-java21/);
     const javaSelection = readText('.github/actions/runner-java21/action.yml');

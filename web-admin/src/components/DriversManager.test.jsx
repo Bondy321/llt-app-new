@@ -18,7 +18,9 @@ vi.mock('../services/appSessionAdminService', () => ({
 
 import { postAdminAction } from '../services/adminActionService';
 import StaffDeviceEnrolment from '../features/drivers/components/StaffDeviceEnrolment';
-import { CreateDriverModal } from '../features/drivers/components/driverManagementPanels';
+import { applyDriverAssignmentMutation } from '../services/tourService';
+import { revokeAppSession, subscribeToAppSession } from '../services/appSessionAdminService';
+import { CreateDriverModal, DriverDetailsPanel } from '../features/drivers/components/driverManagementPanels';
 
 describe('Driver management modal', () => {
   it('renders the add-driver action without a missing icon runtime error', () => {
@@ -85,5 +87,63 @@ describe('Staff device approval', () => {
     expect(screen.queryByLabelText('One-time enrolment code')).not.toBeInTheDocument();
     expect(screen.queryByText('All approved driver phones have been revoked.')).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Replace all approved phones' })).toBeEnabled());
+  });
+});
+
+
+describe('Driver details and live assignment changes', () => {
+  const base = { name: 'Test Driver', phone: '0100', currentTourId: 'A', assignmentRevision: 3 };
+  const panel = driver => <MantineProvider><DriverDetailsPanel driverId="D-TEST" driver={driver} /></MantineProvider>;
+  const save = () => screen.getByRole('button', { name: 'Save Changes' });
+  beforeEach(() => vi.clearAllMocks());
+
+  it('keeps a phone edit and follows a new tour without restoring a previous assignment', async () => {
+    const view = render(panel(base));
+    fireEvent.change(screen.getByLabelText('Phone Number'), { target: { value: '0123' } });
+    view.rerender(panel({ ...base, currentTourId: 'B', assignmentRevision: 4, name: 'Updated' }));
+    expect(screen.getByLabelText('Assigned tour')).toHaveValue('B');
+    expect(screen.getByLabelText('Full Name')).toHaveValue('Updated');
+    await act(async () => fireEvent.click(save()));
+    expect(applyDriverAssignmentMutation).toHaveBeenCalledWith({
+      driverId: 'D-TEST', tourId: 'B', expectedDriverRevision: 4, isAssigned: true,
+      driverProfileUpdates: { name: 'Updated', phone: '0123' },
+    });
+  });
+
+  it('requires a fresh review after concurrent assignment changes and rejects malformed input', async () => {
+    const view = render(panel(base));
+    const tour = screen.getByLabelText('Assigned tour');
+    fireEvent.change(tour, { target: { value: 'C' } });
+    view.rerender(panel({ ...base, currentTourId: 'B', assignmentRevision: 4 }));
+    expect(save()).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Use current details' }));
+    expect(tour).toHaveValue('B');
+    fireEvent.change(tour, { target: { value: '/' } });
+    await act(async () => fireEvent.click(save()));
+    expect(applyDriverAssignmentMutation).not.toHaveBeenCalled();
+    fireEvent.change(tour, { target: { value: '' } });
+    await act(async () => fireEvent.click(save()));
+    expect(applyDriverAssignmentMutation).toHaveBeenCalledWith(expect.objectContaining({
+      tourId: 'B', expectedDriverRevision: 4, isAssigned: false,
+    }));
+  });
+
+  it('closes a stale confirmation and hides passenger sessions and sessions belonging to other drivers', async () => {
+    render(panel({ ...base, authUid: 'uid' }));
+    const { onChange, onError } = subscribeToAppSession.mock.calls[0][0];
+    const session = { principalType: 'driver', sessionId: 'one', driverId: 'D-TEST', isExpired: false };
+    act(() => onChange(session));
+    fireEvent.click(screen.getByRole('button', { name: 'End app session' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    act(() => onChange({ ...session, sessionId: 'two' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    act(() => onChange({ ...session, principalType: 'passenger', driverId: null }));
+    expect(screen.queryByText('End app session')).not.toBeInTheDocument();
+    act(() => onChange({ ...session, driverId: 'D-OTHER' }));
+    expect(screen.queryByText('End app session')).not.toBeInTheDocument();
+    act(() => onChange(session));
+    act(() => onError(new Error('Session unavailable')));
+    expect(screen.queryByText('End app session')).not.toBeInTheDocument();
+    expect(revokeAppSession).not.toHaveBeenCalled();
   });
 });

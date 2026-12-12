@@ -52,10 +52,10 @@ jobs:
           git checkout --detach "$GITHUB_SHA"
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
 
-      - name: Install checksum-verified Node 24.22.1 without JavaScript actions
+      - name: Install checksum-verified Node 24.24.0 without JavaScript actions
         uses: ./.github/actions/verified-node
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
 
       - name: Verify Node certificate-security baseline
         run: node scripts/security/nodeRuntimeTrust.js
@@ -106,10 +106,10 @@ jobs:
           git checkout --detach "$GITHUB_SHA"
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
 
-      - name: Install checksum-verified Node 24.22.1 without JavaScript actions
+      - name: Install checksum-verified Node 24.24.0 without JavaScript actions
         uses: ./.github/actions/verified-node
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
 
       - name: Verify Node certificate-security baseline
         run: node scripts/security/nodeRuntimeTrust.js
@@ -156,10 +156,10 @@ jobs:
           git checkout --detach "$GITHUB_SHA"
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
 
-      - name: Install checksum-verified Node 22.23.4 without JavaScript actions
+      - name: Install checksum-verified Node 22.24.0 without JavaScript actions
         uses: ./.github/actions/verified-node
         with:
-          node-version: '22.23.4'
+          node-version: '22.24.0'
 
       - name: Verify Node certificate-security baseline
         run: node scripts/security/nodeRuntimeTrust.js
@@ -205,10 +205,10 @@ jobs:
           git checkout --detach "$GITHUB_SHA"
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
 
-      - name: Install checksum-verified Node 24.22.1 without JavaScript actions
+      - name: Install checksum-verified Node 24.24.0 without JavaScript actions
         uses: ./.github/actions/verified-node
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
 
       - name: Verify Node certificate-security baseline
         run: node scripts/security/nodeRuntimeTrust.js
@@ -253,10 +253,10 @@ jobs:
           git checkout --detach "$GITHUB_SHA"
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
 
-      - name: Install checksum-verified Node 24.22.1 without JavaScript actions
+      - name: Install checksum-verified Node 24.24.0 without JavaScript actions
         uses: ./.github/actions/verified-node
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
 
       - name: Verify Node certificate-security baseline
         run: node scripts/security/nodeRuntimeTrust.js
@@ -299,10 +299,10 @@ jobs:
           git checkout --detach "$GITHUB_SHA"
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
 
-      - name: Install checksum-verified Node 24.22.1 without JavaScript actions
+      - name: Install checksum-verified Node 24.24.0 without JavaScript actions
         uses: ./.github/actions/verified-node
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
 
       - name: Verify Node certificate-security baseline
         run: node scripts/security/nodeRuntimeTrust.js

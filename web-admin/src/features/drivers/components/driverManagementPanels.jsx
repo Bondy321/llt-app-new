@@ -7,7 +7,7 @@ import { notifications } from '@mantine/notifications';
 import { formatDateTimeForDisplay } from '../../../utils/dateUtils';
 import { Alert, Avatar, Badge, Box, Button, Card, Divider, Group, Modal, Paper, Pill, Select, SimpleGrid, Stack, Tabs, Text, TextInput, ThemeIcon, Title } from '@mantine/core';
 import { IconBus, IconCalendar, IconCheck, IconId, IconInfoCircle, IconMap, IconPhone, IconPlus, IconShieldLock, IconUser, IconUserPlus } from '@tabler/icons-react';
-import { normalizeAssignmentTourIdInput, resolveAssignmentTourIdInput } from '../domain/driverAssignmentIdentity';
+import { parseAssignmentTourInput, resolveAssignmentTourIdInput } from '../domain/driverAssignmentIdentity';
 
 // Driver Card Component for the sidebar
 function DriverCard({ driverId, driver, isSelected, onClick }) {
@@ -149,48 +149,71 @@ function CreateDriverModal({ opened, onClose, onSuccess }) {
 
 // Driver Details Panel Component
 function DriverDetailsPanel({ driverId, driver }) {
-  const [editName, setEditName] = useState(() => driver?.name || '');
-  const [editPhone, setEditPhone] = useState(() => driver?.phone || '');
-  const [editCurrentTourId, setEditCurrentTourId] = useState(() => resolveAssignmentTourIdInput(driver?.currentTourId));
+  // Follow live values for untouched fields. A draft only owns what was edited.
+  const current = {
+    name: driver.name || '',
+    phone: driver.phone || '',
+    tour: resolveAssignmentTourIdInput(driver.currentTourId),
+  };
+  const [draft, setDraft] = useState({});
+  const edit = (field, value) => {
+    setDraft(previous => {
+      const next = { ...previous };
+      if (value === current[field]) delete next[field];
+      else next[field] = { original: previous[field]?.original ?? current[field], value };
+      return next;
+    });
+  };
+  const conflictingEdit = Object.entries(draft).some(([field, { original, value }]) =>
+    current[field] !== original && current[field] !== value);
+  const expectedDriverRevision = Number(driver.assignmentRevision ?? 0);
   const [newTourId, setNewTourId] = useState('');
   const [saving, setSaving] = useState(false);
   const [assigningTour, setAssigningTour] = useState(false);
   const [appSession, setAppSession] = useState(null);
   const [sessionLoading, setSessionLoading] = useState(Boolean(driver?.authUid));
   const [sessionError, setSessionError] = useState('');
-  const [revokeOpened, setRevokeOpened] = useState(false);
+  const [reviewedSessionId, setReviewedSessionId] = useState(null);
   const [revocationReason, setRevocationReason] = useState('');
   const [revokingSession, setRevokingSession] = useState(false);
 
-  const resolvedAssignedTourId = resolveAssignmentTourIdInput(driver?.currentTourId);
-  const assignments = resolvedAssignedTourId ? [resolvedAssignedTourId] : [];
+  const assignments = current.tour ? [current.tour] : [];
+  const busy = saving || assigningTour;
+  const closeConfirmation = () => {
+    setReviewedSessionId(null);
+    setRevocationReason('');
+  };
 
   useEffect(() => {
     if (!driver?.authUid) return undefined;
     return subscribeToAppSession({
       authUid: driver.authUid,
       onChange: (session) => {
-        setAppSession(session);
+        const ownSession = session?.principalType === 'driver' && session.driverId === driverId ? session : null;
+        setReviewedSessionId(previous => previous && previous === ownSession?.sessionId && !ownSession.isExpired ? previous : null);
+        setAppSession(ownSession);
+        setSessionError('');
         setSessionLoading(false);
       },
       onError: (error) => {
+        setReviewedSessionId(null);
+        setAppSession(null);
         setSessionError(error?.message || 'Session status could not be loaded.');
         setSessionLoading(false);
       },
     });
-  }, [driver?.authUid]);
+  }, [driver?.authUid, driverId]);
 
   const handleRevokeSession = async () => {
-    if (!appSession || !revocationReason) return;
+    if (!reviewedSessionId || reviewedSessionId !== appSession?.sessionId || appSession.isExpired || !revocationReason) return;
     setRevokingSession(true);
     try {
       await revokeAppSession({
         authUid: driver.authUid,
-        sessionId: appSession.sessionId,
+        sessionId: reviewedSessionId,
         reason: revocationReason,
       });
-      setRevokeOpened(false);
-      setRevocationReason('');
+      closeConfirmation();
       notifications.show({
         title: 'App session ended',
         message: `${driver.name || driverId} will be returned to secure login.`,
@@ -204,12 +227,13 @@ function DriverDetailsPanel({ driverId, driver }) {
   };
 
   const handleSaveDetails = async () => {
+    if (conflictingEdit || busy) return;
     setSaving(true);
     try {
-      const nextName = editName.trim();
-      const nextPhone = editPhone.trim();
-      const currentTourId = resolveAssignmentTourIdInput(driver.currentTourId);
-      const nextTourId = normalizeAssignmentTourIdInput(editCurrentTourId);
+      const nextName = (draft.name?.value ?? current.name).trim();
+      const nextPhone = (draft.phone?.value ?? current.phone).trim();
+      const currentTourId = current.tour;
+      const nextTourId = parseAssignmentTourInput(draft.tour?.value ?? currentTourId);
 
       if (!nextName) {
         notifications.show({
@@ -220,58 +244,19 @@ function DriverDetailsPanel({ driverId, driver }) {
         return;
       }
 
-      if (nextTourId !== currentTourId) {
-        if (nextTourId) {
-          await applyDriverAssignmentMutation({
-            tourId: nextTourId,
-            driverId,
-            driverCode: driverId,
-            driverInfo: {
-              name: nextName,
-              phone: nextPhone,
-              authUid: driver.authUid || '',
-            },
-            isAssigned: true,
-            driverProfileUpdates: {
-              name: nextName,
-              phone: nextPhone,
-            },
-          });
-        } else if (currentTourId) {
-          await applyDriverAssignmentMutation({
-            tourId: currentTourId,
-            driverId,
-            driverCode: driverId,
-            driverInfo: { name: 'TBA', phone: '' },
-            isAssigned: false,
-            driverProfileUpdates: {
-              name: nextName,
-              phone: nextPhone,
-            },
-          });
-        }
-      } else if (currentTourId) {
+      const profile = { name: nextName, phone: nextPhone };
+      if (nextTourId || currentTourId) {
         await applyDriverAssignmentMutation({
-          tourId: currentTourId,
+          tourId: nextTourId || currentTourId,
           driverId,
-          driverInfo: {
-            name: nextName,
-            phone: nextPhone,
-            authUid: driver.authUid || '',
-          },
-          isAssigned: true,
-          driverProfileUpdates: {
-            name: nextName,
-            phone: nextPhone,
-          },
+          expectedDriverRevision,
+          isAssigned: Boolean(nextTourId),
+          driverProfileUpdates: profile,
         });
       } else {
-        await updateDriverContactProjection({
-          driverId,
-          name: nextName,
-          phone: nextPhone,
-        });
+        await updateDriverContactProjection({ driverId, ...profile });
       }
+      setDraft({});
 
       notifications.show({
         title: 'Changes Saved',
@@ -290,16 +275,15 @@ function DriverDetailsPanel({ driverId, driver }) {
   };
 
   const handleAddTour = async () => {
-    if (!newTourId.trim()) return;
+    if (busy || !newTourId.trim()) return;
 
     setAssigningTour(true);
-    const tourId = newTourId.trim();
-
     try {
+      const tourId = parseAssignmentTourInput(newTourId);
       await applyDriverAssignmentMutation({
         tourId,
         driverId,
-        driverCode: driverId,
+        expectedDriverRevision,
         driverInfo: {
           name: driver.name,
           phone: driver.phone || '',
@@ -326,11 +310,13 @@ function DriverDetailsPanel({ driverId, driver }) {
   };
 
   const handleRemoveTour = async (tourId) => {
+    if (busy) return;
+    setAssigningTour(true);
     try {
       await applyDriverAssignmentMutation({
         tourId,
         driverId,
-        driverCode: driverId,
+        expectedDriverRevision,
         driverInfo: { name: 'TBA', phone: '' },
         isAssigned: false,
       });
@@ -346,11 +332,12 @@ function DriverDetailsPanel({ driverId, driver }) {
         message: error.message,
         color: 'red',
       });
+    } finally {
+      setAssigningTour(false);
     }
   };
 
   const createdDate = formatDateTimeForDisplay(driver?.createdAt, 'Unknown');
-  const resolvedCurrentTourId = resolveAssignmentTourIdInput(driver?.currentTourId);
 
   return (
     <Box>
@@ -364,7 +351,7 @@ function DriverDetailsPanel({ driverId, driver }) {
             <Title order={3}>{driver?.name}</Title>
             <Group gap="xs">
               <Badge variant="filled" color="brand">{driverId}</Badge>
-              {resolvedCurrentTourId && (
+              {current.tour && (
                 <Badge variant="dot" color="green">On Tour</Badge>
               )}
             </Group>
@@ -389,16 +376,18 @@ function DriverDetailsPanel({ driverId, driver }) {
               <TextInput
                 label="Full Name"
                 placeholder="Enter driver's name"
-                value={editName}
-                onChange={(e) => setEditName(e.target.value)}
+                disabled={busy}
+                value={draft.name?.value ?? current.name}
+                onChange={(e) => edit('name', e.target.value)}
                 leftSection={<IconUser size={16} />}
               />
 
               <TextInput
                 label="Phone Number"
                 placeholder="+44 7700 900000"
-                value={editPhone}
-                onChange={(e) => setEditPhone(e.target.value)}
+                disabled={busy}
+                value={draft.phone?.value ?? current.phone}
+                onChange={(e) => edit('phone', e.target.value)}
                 leftSection={<IconPhone size={16} />}
               />
 
@@ -406,8 +395,9 @@ function DriverDetailsPanel({ driverId, driver }) {
                 label="Assigned tour"
                 placeholder="Assigned tour ID (for example 5100D_138)"
                 description="Changing this uses the same assignment contract as tour dispatch."
-                value={editCurrentTourId}
-                onChange={(e) => setEditCurrentTourId(e.target.value)}
+                disabled={busy}
+                value={draft.tour?.value ?? current.tour}
+                onChange={(e) => edit('tour', e.target.value)}
                 leftSection={<IconBus size={16} />}
               />
 
@@ -431,7 +421,7 @@ function DriverDetailsPanel({ driverId, driver }) {
                       </Box>
                     </Group>
                     <Badge color={appSession && !appSession.isExpired ? 'green' : 'gray'} variant="light">
-                      {sessionLoading ? 'Checking' : appSession && !appSession.isExpired ? 'Active' : 'No active session'}
+                      {sessionLoading ? 'Checking' : sessionError ? 'Unavailable' : appSession && !appSession.isExpired ? 'Active' : 'No active session'}
                     </Badge>
                   </Group>
                   {sessionError && <Alert color="red">{sessionError}</Alert>}
@@ -447,14 +437,22 @@ function DriverDetailsPanel({ driverId, driver }) {
                     <Text size="xs" c="dimmed">This driver has not linked a mobile Firebase account yet.</Text>
                   )}
                   {appSession && !appSession.isExpired && (
-                    <Button color="red" variant="light" size="xs" onClick={() => setRevokeOpened(true)}>
+                    <Button color="red" variant="light" size="xs" onClick={() => {
+                      setRevocationReason('');
+                      setReviewedSessionId(appSession.sessionId);
+                    }}>
                       End app session
                     </Button>
                   )}
                 </Stack>
               </Paper>
 
+              {conflictingEdit && <Alert color="orange" title="Driver details changed while you were editing">
+                Review the latest details before saving.
+                <Button variant="subtle" disabled={busy} onClick={() => setDraft({})}>Use current details</Button>
+              </Alert>}
               <Button
+                disabled={busy || conflictingEdit}
                 onClick={handleSaveDetails}
                 loading={saving}
                 leftSection={<IconCheck size={16} />}
@@ -475,6 +473,7 @@ function DriverDetailsPanel({ driverId, driver }) {
               <Group gap="sm">
                 <TextInput
                   placeholder="Enter Tour ID (e.g. 5100D_138)"
+                  disabled={busy}
                   value={newTourId}
                   onChange={(e) => setNewTourId(e.target.value)}
                   style={{ flex: 1 }}
@@ -483,7 +482,7 @@ function DriverDetailsPanel({ driverId, driver }) {
                 <Button
                   onClick={handleAddTour}
                   loading={assigningTour}
-                  disabled={!newTourId.trim()}
+                  disabled={busy || !newTourId.trim()}
                 >
                   Assign Tour
                 </Button>
@@ -499,7 +498,7 @@ function DriverDetailsPanel({ driverId, driver }) {
                       <Pill
                         key={tourId}
                         size="md"
-                        withRemoveButton
+                        withRemoveButton={!busy}
                         onRemove={() => handleRemoveTour(tourId)}
                         styles={{
                           root: {
@@ -527,12 +526,13 @@ function DriverDetailsPanel({ driverId, driver }) {
       </Tabs>
 
       <Modal
-        opened={revokeOpened}
-        onClose={() => !revokingSession && setRevokeOpened(false)}
+        opened={Boolean(reviewedSessionId && reviewedSessionId === appSession?.sessionId && !appSession.isExpired)}
+        onClose={() => !revokingSession && closeConfirmation()}
         title="End mobile app session?"
         centered
       >
         <Stack>
+          <Text size="sm">{driver.name} · {maskAppSessionId(reviewedSessionId)}</Text>
           <Alert color="orange" icon={<IconShieldLock size={18} />}>
             This immediately removes tour, chat, photo and notification access from the current app session. It does not delete the driver account.
           </Alert>
@@ -545,7 +545,7 @@ function DriverDetailsPanel({ driverId, driver }) {
             required
           />
           <Group justify="flex-end">
-            <Button variant="default" onClick={() => setRevokeOpened(false)} disabled={revokingSession}>Cancel</Button>
+            <Button variant="default" onClick={closeConfirmation} disabled={revokingSession}>Cancel</Button>
             <Button color="red" onClick={handleRevokeSession} loading={revokingSession} disabled={!revocationReason}>
               Confirm and end session
             </Button>

@@ -27,10 +27,26 @@ const getSafetyEventTimestampMs = (event) => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
-// ==================== SOS BUTTON COMPONENT ====================
+// Location is optional. A stalled or unavailable fix must not prevent delivery.
+const captureReportLocation = async (mountedRef) => {
+  let timer;
+  try {
+    const { status } = await Location.requestForegroundPermissionsAsync();
+    if (status !== 'granted' || !mountedRef.current) return null;
+    const location = await Promise.race([
+      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+      new Promise(resolve => { timer = setTimeout(() => resolve(null), 5000); }),
+    ]);
+    return location?.coords || null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 export default function createSafetyReportActions(context) {
-  const { bookingData, contactSaving, customMessage, historyRequestSeqRef, includeLocation, isConnected, loadTrustedContacts, mode, mountedRef, newContactName, newContactPhone, principalId, safetyPrincipalId, safetyQueueScope, selectedCategory, selectedSeverity, setContactSaving, setCustomMessage, setLoadingHistory, setNewContactName, setNewContactPhone, setSafetyHistory, setSelectedCategory, setSelectedSeverity, setShowAddContactModal, setShowHistoryModal, setShowReportModal, setSubmitting, submitting, tourId, userId } = context;
+  const { bookingData, checkOfflineQueue, contactSaving, customMessage, historyRequestSeqRef, includeLocation, isConnected, loadTrustedContacts, mode, mountedRef, newContactName, newContactPhone, principalId, safetyPrincipalId, safetyQueueScope, selectedCategory, selectedSeverity, setContactSaving, setCustomMessage, setLoadingHistory, setNewContactName, setNewContactPhone, setSafetyHistory, setSelectedCategory, setSelectedSeverity, setShowAddContactModal, setShowHistoryModal, setShowReportModal, setSubmitting, submitting, tourId, userId } = context;
   const handleSelectCategory = (category) => {
     logger.info('SafetySupportScreen', 'Safety category selected', {
       tourId,
@@ -55,28 +71,8 @@ export default function createSafetyReportActions(context) {
     });
 
     try {
-      let coords = null;
-
-      if (includeLocation) {
-        const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status === 'granted') {
-          const location = await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.Balanced,
-          });
-          if (!mountedRef.current) return;
-          coords = location.coords;
-          logger.info('SafetySupportScreen', 'Safety report location captured', {
-            tourId,
-            accuracy: Number.isFinite(Number(location?.coords?.accuracy)) ? Math.round(Number(location.coords.accuracy)) : null,
-          });
-        } else {
-          logger.warn('SafetySupportScreen', 'Safety report location permission denied', {
-            tourId,
-            status,
-          });
-        }
-      }
-
+      const coords = includeLocation ? await captureReportLocation(mountedRef) : null;
+      if (!mountedRef.current) return;
       const meta = CATEGORY_META[selectedCategory];
 
       const submission = await logSafetyEvent({
@@ -93,6 +89,7 @@ export default function createSafetyReportActions(context) {
         online: isConnected,
       });
       if (!mountedRef.current) return;
+      if (submission.queued) void checkOfflineQueue();
       logger.info('SafetySupportScreen', submission.queued ? 'Safety report queued' : 'Safety report submitted', {
         tourId,
         category: selectedCategory,
@@ -105,11 +102,12 @@ export default function createSafetyReportActions(context) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       }
 
+      const confirmation = submission.queued
+        ? 'Your report is saved on this device and will be submitted when the connection is available.'
+        : 'Your report was received. Operations and the assigned driver team can now review it.';
       Alert.alert(
         submission.queued ? 'Report Saved for Retry' : 'Report Submitted',
-        submission.queued
-          ? 'Your report is safely stored on this device and will be submitted when the connection is available.'
-          : 'Your report was securely received. Operations and the assigned driver team can now review it.',
+        includeLocation && !coords ? confirmation + ' Your location could not be included.' : confirmation,
         [{
           text: 'OK',
           onPress: () => {

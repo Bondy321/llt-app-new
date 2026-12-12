@@ -64,10 +64,10 @@ upgrade the affected dependency tree, remove its patch definition and manifest
 entry, and require the raw audit plus regression tests to pass. Advisory record
 changes deliberately force a fresh review; there is no time-based blanket
 exception, advisory ignore list, or replacement package version.
-# Node runtime certificate-security baseline (23 October 2026)
+# Node runtime security baseline (12 December 2026)
 
-CI pins Node `22.23.4` for Functions tests and `24.22.1` for tooling, admin,
-and mobile tests. EAS build profiles inherit Node `24.22.1`. The standalone
+CI pins Node `22.24.0` for Functions tests and `24.24.0` for tooling, admin,
+and mobile tests. EAS build profiles inherit Node `24.24.0`. The standalone
 `node scripts/security/nodeRuntimeTrust.js` guard runs before CI package installs
 and in EAS's pre-install hook. It rejects unsupported major/prerelease versions,
 versions below those security floors, empty/malformed CA stores, disabled TLS

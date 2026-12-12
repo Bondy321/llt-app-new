@@ -13,7 +13,7 @@ collects runtime provenance, integrated results and the two launch verdicts.
 
 ## Supported contract
 
-- Mobile version/runtime **1.1.1**, Expo 55, with RN Firebase app/App Check 27.0.0.
+- Mobile version/runtime **1.1.2**, Expo 55, with RN Firebase app/App Check 27.2.0.
   Both platforms require a new binary. Native iOS uses App Attest with DeviceCheck
   fallback; Android uses Play Integrity. The existing Firebase JS application gets
   native tokens through its CustomProvider. All ordinary HTTP callers include
@@ -131,7 +131,7 @@ Official implementation references checked against the installed API:
 
 - [ ] Final app and importer PR heads pass every required gate, with exact logs and
   counts. CI uses Bash-only checkout and local composite actions: checksum-pinned
-  Node 24.22.1/22.23.4 passes the unchanged certificate-trust guard before installs.
+  Node 24.24.0/22.24.0 passes the unchanged certificate-trust guard before installs.
   No JavaScript action runtime is invoked and no provider-owned binary is modified;
   this avoids that runtime, without claiming GitHub has patched it. Confirm the
   exact event SHA, all six app checks, and importer fresh pinned-container
@@ -157,7 +157,7 @@ Official implementation references checked against the installed API:
   return 412 after replacement. Retain the replacement and remove only synthetic
   fixtures. Local Storage content tests do not prove these provider semantics:
   the installed Firebase emulator does not implement those preconditions.
-- [ ] Build matching iOS/Android 1.1.1 binaries explicitly. Record EAS build ID,
+- [ ] Build matching iOS/Android 1.1.2 binaries explicitly. Record EAS build ID,
   commit, runtime, channel, native provider identity, OS/device and backend revision.
   Every manual build/update/submission installs all three dependency graphs before
   its release audit. TestFlight submission independently rechecks exact-commit CI
@@ -171,7 +171,7 @@ Official implementation references checked against the installed API:
 
 ## Exact-binary phone acceptance record
 
-All rows initially **unperformed for 1.1.1**. Fill with actual evidence, not old
+All rows initially **unperformed for 1.1.2**. Fill with actual evidence, not old
 build-15 results. Required identifiers: app commit, importer revision/image,
 backend/rules revision, iOS/Android build IDs, OS version and physical device.
 

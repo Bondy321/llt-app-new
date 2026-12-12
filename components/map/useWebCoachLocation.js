@@ -23,6 +23,7 @@ export default function useWebCoachLocation(tourId, online) {
     const onError = () => {
       clearTimeout(timer);
       publish(null, true);
+      active = false;
     };
     ref.on('value', onValue, onError);
     return () => {

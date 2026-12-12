@@ -20,6 +20,8 @@ let ownerRefreshes = 0;
 let photos = [];
 let mapPoint = null;
 let mapError = false;
+let interceptLocation = null;
+let setMapConnection;
 let messages = [];
 let subscriptionError = false;
 const subscribe = (_tour, callback, _db, options) => { if (subscriptionError) options.onError(new Error('offline')); else callback(messages); return noop; };
@@ -52,8 +54,20 @@ nativeMocks.install({ resolveModule(request) {
   if (request === 'react-native-maps') return { __esModule: true, default: host('MapView'), Marker: host('Marker'), Polyline: host('Polyline'), Circle: host('Circle') };
   if (request === 'expo-location') return { getForegroundPermissionsAsync: async () => ({ status: 'denied' }) };
   if (request.endsWith('/services/mapRealtimeService')) return {
-    getRealtimeConnectionRef: () => ({ on: (_event, callback) => { callback({ val: () => true }); return noop; }, off: noop }),
-    getDriverLocationRef: () => ({ on: (_event, callback, onError) => { if (mapError) onError(new Error('offline')); else callback({ exists: () => Boolean(mapPoint), val: () => mapPoint }); return noop; }, off: noop }),
+    getRealtimeConnectionRef: () => ({
+      on: (_event, callback) => {
+        setMapConnection = connected => callback({ val: () => connected });
+        setMapConnection(true);
+      },
+      off: noop,
+    }),
+    getDriverLocationRef: tourId => interceptLocation ? interceptLocation(tourId) : ({
+      on: (_event, callback, onError) => {
+        if (mapError) onError(new Error('offline'));
+        else callback({ exists: () => Boolean(mapPoint), val: () => mapPoint });
+      },
+      off: noop,
+    }),
   };
   if (request.endsWith('/services/photoService')) return {
     fetchPrivatePhotosPage: async () => ({ items: photos, hasMore: false }),
@@ -153,6 +167,60 @@ for (const state of ['empty', 'live', 'error']) {
     } finally { if (renderer) await act(async () => renderer.unmount()); }
   });
 }
+
+test('the native map retires old coach markers and offers pickup directions through a failed subscription', async () => {
+  const Screen = require('../components/map/MapScreenController').default;
+  const View = require('../components/map/MapScreenView').default;
+  const subscriptions = [];
+  interceptLocation = tourId => ({
+    on: (_event, update, error) => subscriptions.push({ tourId, update, error }),
+    off: (_event, update) => { subscriptions.find(item => item.update === update).closed = true; },
+  });
+  const point = { latitude: 56, longitude: -4, timestamp: Date.now(), mode: 'live' };
+  const publish = (subscription, data) => act(async () => {
+    subscription.update({ exists: () => Boolean(data), val: () => data });
+  });
+  const screen = tourId => React.createElement(Screen, { tourId, bookingData: { pickupLocation: 'Glasgow' } });
+  let renderer;
+  const view = () => renderer.root.findByType(View).props;
+  try {
+    await act(async () => { renderer = create(screen('FIRST')); });
+    const first = subscriptions.at(-1);
+    await publish(first, point);
+    assert.equal(view().driverLocationPresentation.actionable, true);
+    await act(async () => setMapConnection(false));
+    assert.equal(view().driverLocationPoint, null);
+    assert.equal(view().connectionStatus, 'offline');
+    await act(async () => setMapConnection(true));
+    assert.equal(view().driverLocationPoint, null, 'reconnection alone cannot revive the old live marker');
+    await publish(first, point);
+    assert.equal(view().driverLocationPresentation.actionable, true);
+    await act(async () => renderer.update(screen('NEXT')));
+    assert.equal(first.closed, true);
+    await publish(first, point);
+    assert.equal(view().driverLocationPoint, null);
+    const second = subscriptions.at(-1);
+    assert.equal(second.tourId, 'NEXT');
+    await publish(second, point);
+    await act(async () => second.error(new Error('permission denied')));
+    assert.equal(view().driverLocationPoint, null);
+    assert.ok(renderer.root.findByProps({ accessibilityLabel: 'Directions to your booked pickup' }));
+    await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Retry driver location connection' }).props.onPress());
+    assert.equal(second.closed, true);
+    await publish(second, point);
+    assert.equal(view().driverLocationPoint, null);
+    await publish(subscriptions.at(-1), null);
+    assert.equal(view().connectionStatus, 'waiting');
+    assert.equal(view().errorMsg, null);
+    await publish(subscriptions.at(-1), { ...point, mode: 'pickup' });
+    await act(async () => setMapConnection(false));
+    assert.equal(view().driverLocationPresentation.mode, 'pickup');
+    assert.equal(view().driverLocationPresentation.actionable, true);
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+    interceptLocation = null;
+  }
+});
 
 test('driver manifest saves a boarding update and offers the next unresolved booking', async () => {
   manifestBookings = ['TEST1', 'TEST2'].map((id) => ({ id, passengerNames: ['Test passenger'], status: 'PENDING', passengerStatus: ['PENDING'] }));

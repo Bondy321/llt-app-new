@@ -15,3 +15,11 @@ export const resolveAssignmentTourIdInput = (...candidates) => {
   }
   return '';
 };
+
+export function parseAssignmentTourInput(value) {
+  const normalized = normalizeAssignmentTourIdInput(value);
+  if (value.trim() && (!normalized || /[.#$[\]/]/.test(value))) {
+    throw new Error('Enter a valid tour ID. To remove an assignment, clear the Assigned tour field.');
+  }
+  return normalized;
+}

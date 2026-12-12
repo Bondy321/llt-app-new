@@ -2,11 +2,11 @@
 set -euo pipefail
 
 # Reviewed official release hashes, not hashes downloaded alongside executable code.
-# https://nodejs.org/dist/v22.23.4/SHASUMS256.txt
-# https://nodejs.org/dist/v24.22.1/SHASUMS256.txt
+# https://nodejs.org/dist/v22.24.0/SHASUMS256.txt
+# https://nodejs.org/dist/v24.24.0/SHASUMS256.txt
 case "${LLT_NODE_VERSION:-}" in
-  22.23.4) digest=1805bcd35e6815559bd2eb97db438d3fdb0eb3a5e6a977b7c1badca76337e9ce ;;
-  24.22.1) digest=6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6 ;;
+  22.24.0) digest=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2 ;;
+  24.24.0) digest=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17 ;;
   *) echo '::error::Unreviewed Node version requested'; exit 1 ;;
 esac
 [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]]

@@ -18,6 +18,7 @@ const authMock = { currentUser: null };
 let pushedId = 0;
 let setWriteHook = null;
 let removeWriteHook = null;
+let disconnectHook = null;
 const fetchCalls = [];
 let fetchHandler = null;
 global.fetch = async (url, options) => {
@@ -54,7 +55,10 @@ const realtimeDbMock = {
       firebaseWrites.push({ path, value: null });
     },
     onDisconnect: () => ({
-      remove: async () => firebaseWrites.push({ path: `${path}:onDisconnect`, value: null }),
+      remove: async () => {
+        if (disconnectHook) await disconnectHook();
+        firebaseWrites.push({ path: `${path}:onDisconnect`, value: null });
+      },
       cancel: async () => firebaseWrites.push({ path: `${path}:onDisconnectCancel`, value: null }),
     }),
   }),
@@ -74,8 +78,26 @@ const logger = {
   error: async () => {},
 };
 
+const nativeAlerts = [];
+const openedLinks = [];
+const locationApi = {
+  __esModule: true,
+  Accuracy: { Balanced: 3, High: 5 },
+  watchPositionAsync: async () => {},
+  requestForegroundPermissionsAsync: async () => ({ status: 'granted' }),
+  getCurrentPositionAsync: async () => { throw new Error('GPS unavailable'); },
+};
 const originalLoad = Module._load;
 Module._load = function load(request, parent, isMain) {
+  if (request === 'react-native') return {
+    Alert: { alert: (...args) => nativeAlerts.push(args) },
+    Linking: { openURL: async url => openedLinks.push(url) },
+    Platform: { OS: 'android' },
+    Vibration: { vibrate: () => {} },
+  };
+  if (request === 'expo-location') return locationApi;
+  if (request === '../hapticsService') return {};
+  if (request === 'react') return { useEffect: () => {} };
   if (request === '@react-native-async-storage/async-storage') {
     return { __esModule: true, default: asyncStorage };
   }
@@ -87,7 +109,7 @@ Module._load = function load(request, parent, isMain) {
     };
   }
   if (request === './loggerService' || request === '../loggerService') {
-    return { __esModule: true, default: logger };
+    return { __esModule: true, default: logger, maskIdentifier: () => 'masked' };
   }
   return originalLoad.call(this, request, parent, isMain);
 };
@@ -106,9 +128,14 @@ const {
   logSafetyEvent,
   updateLiveLocationSharing,
 } = require('../services/safetyService');
+const createContactActions = require('../services/safety-support/createSafetyContactActions').default;
+const createReportActions = require('../services/safety-support/createSafetyReportActions').default;
+const createSosActions = require('../services/safety-support/createSafetySosActions').default;
 Module._load = originalLoad;
 
 test.beforeEach(() => {
+  nativeAlerts.length = 0;
+  openedLinks.length = 0;
   values.clear();
   failWrites = false;
   firebaseWrites.length = 0;
@@ -116,6 +143,7 @@ test.beforeEach(() => {
   pushedId = 0;
   setWriteHook = null;
   removeWriteHook = null;
+  disconnectHook = null;
   fetchCalls.length = 0;
   fetchHandler = null;
 });
@@ -359,6 +387,8 @@ test('retryable safety failure backs off and succeeds with the same queued event
   assert.equal(final.processed, 1);
   assert.equal(await getOfflineQueueCount(scope('passenger-a')), 0);
   assert.equal(fetchCalls.length, 2);
+  assert.equal(fetchCalls[0].body.clientEventId, fetchCalls[1].body.clientEventId);
+  assert.equal(fetchCalls[0].body.clientCreatedAtMs, fetchCalls[1].body.clientCreatedAtMs);
 });
 
 test('explicitly offline safety submission is saved immediately without waiting on fetch', async () => {
@@ -452,4 +482,172 @@ test('trusted contact mutations are serialized and surface durable-storage failu
   );
   failWrites = false;
   assert.equal((await getTrustedContacts('passenger-a')).length, 5);
+});
+
+test('ordinary short numbers are blocked and only confirmed emergency calls open the dialler', async () => {
+  const actions = createContactActions({ emergencyNumber: '999' });
+  await actions.openDialer('999');
+  assert.equal(nativeAlerts.pop()[0], 'Contact unavailable');
+  actions.confirmEmergencyCall();
+  const [, , buttons] = nativeAlerts.pop();
+  assert.equal(buttons[0].style, 'cancel');
+  assert.deepEqual(openedLinks, []);
+  await buttons[1].onPress();
+  assert.deepEqual(openedLinks, ['tel:999']);
+});
+
+test('Android emergency actions allow dismissal when a trusted contact fills the third button', async () => {
+  authenticate();
+  const context = {
+    ...scope('passenger-a'), mode: 'passenger', emergencyNumber: '999',
+    trustedContacts: [{ name: 'Sam', phone: '01234567890' }],
+    mountedRef: { current: true }, setSosActive: () => {},
+    setSosDeliveryState: () => {}, checkOfflineQueue: () => {},
+  };
+  const actions = createSosActions({ ...createContactActions(context), ...context });
+  actions.executeSOS();
+  const [, , buttons, options] = nativeAlerts.pop();
+  assert.deepEqual(buttons.map(button => button.text), ['Call 999', 'Call Operations', 'Text Sam']);
+  assert.equal(options.cancelable, true);
+  assert.deepEqual(openedLinks, []);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fetchCalls.length, 1);
+});
+
+test('an unavailable GPS fix still allows a report to queue and refreshes the safety screen', async () => {
+  const owner = scope('passenger-a');
+  let refreshed = 0;
+  const actions = createReportActions({
+    ...owner, mode: 'passenger', selectedCategory: 'medical', selectedSeverity: 'high',
+    customMessage: 'Please call', isConnected: false, includeLocation: true,
+    mountedRef: { current: true }, setSubmitting: () => {}, checkOfflineQueue: () => { refreshed++; },
+  });
+  await actions.handleSubmitReport();
+  assert.equal(refreshed, 1);
+  const [report] = await getOfflineQueuedSafetyEvents(owner);
+  assert.equal(report.coords, null);
+  assert.equal(report.customMessage, 'Please call');
+  assert.equal(nativeAlerts[0][0], 'Report Saved for Retry');
+  assert.match(nativeAlerts[0][1], /location could not be included/);
+});
+
+test('all-critical storage stays bounded and rejects routine reports it cannot retain', async () => {
+  const owner = scope('passenger-a');
+  const capacity = __testables.MAX_OFFLINE_SAFETY_EVENTS;
+  const critical = Array.from({ length: capacity }, (_, i) => ({
+    ...owner, category: 'sos', queueId: 'sos_' + i,
+  }));
+  const key = '@LLT:safetyOfflineQueue';
+  values.set(key, JSON.stringify(critical));
+  await assert.rejects(logSafetyEvent({ ...owner, online: false, category: 'medical' }),
+    { code: 'SAFETY_QUEUE_FULL' });
+  assert.deepEqual(JSON.parse(values.get(key)), critical);
+  assert.equal(__testables.boundOfflineSafetyQueue([...critical, { ...owner, category: 'medical' }]).length, capacity);
+});
+
+test('mismatched or missing acknowledgements preserve the legacy event until its own receipt arrives', async () => {
+  authenticate();
+  const owner = scope('passenger-a');
+  const queuedAt = '2026-01-02T07:30:00.000Z';
+  values.set('@LLT:safetyOfflineQueue', JSON.stringify([{
+    ...owner, category: 'medical', queueId: 'legacy_report', queuedAt,
+  }]));
+  for (const receipt of [null, { success: true, eventId: 'wrong_report' }]) {
+    fetchHandler = async () => ({ ok: true, status: 200, json: async () => receipt });
+    const replay = await processOfflineQueue(owner, { manual: true });
+    assert.equal(replay.failed, 1);
+    assert.equal(replay.requiresAttention, 0);
+  }
+  fetchHandler = null;
+  assert.equal((await processOfflineQueue(owner, { manual: true })).processed, 1);
+  assert.equal(fetchCalls.length, 3);
+  for (const { body } of fetchCalls) {
+    assert.equal(body.clientEventId, 'legacy_report');
+    assert.equal(body.clientCreatedAtMs, Date.parse(queuedAt));
+  }
+});
+
+test('concurrent replays share completion and stop before switching to a different account', async () => {
+  authenticate('original');
+  const owner = scope('passenger-a');
+  for (const id of ['first', 'second']) {
+    await queueOfflineSafetyEvent({ ...owner, id, category: 'medical' });
+  }
+  fetchHandler = async (_url, options) => {
+    authenticate('replacement');
+    const { clientEventId } = JSON.parse(options.body);
+    return { ok: true, status: 200, json: async () => ({ success: true, eventId: clientEventId }) };
+  };
+  const [first, second] = await Promise.all([processOfflineQueue(owner), processOfflineQueue(owner)]);
+  assert.equal(first.processed, 1);
+  assert.equal(first.deferred, 1);
+  assert.deepEqual(second, first);
+  assert.equal(fetchCalls.length, 1);
+  assert.deepEqual((await getOfflineQueuedSafetyEvents(owner)).map(report => report.id), ['second']);
+  const stale = await processOfflineQueue({ ...owner, authUid: 'original' });
+  assert.equal(stale.reason, 'auth_required');
+  assert.equal(fetchCalls.length, 1);
+});
+
+test('stopping during disconnect registration suppresses the pending GPS write', async () => {
+  authenticate();
+  let started;
+  let release;
+  const registered = new Promise(resolve => { started = resolve; });
+  disconnectHook = () => new Promise(resolve => { release = resolve; started(); });
+  const write = updateLiveLocationSharing('TOUR-1', 'auth-user', true, {
+    latitude: 56, longitude: -4, accuracy: 4,
+  });
+  await registered;
+  const stop = updateLiveLocationSharing('TOUR-1', 'auth-user', false);
+  release();
+  assert.deepEqual(await Promise.all([write, stop]), [false, true]);
+  assert.equal(firebaseWrites.some(entry => entry.value?.coords), false);
+  assert.equal(firebaseWrites.at(-2).path, 'tours/TOUR-1/liveTracking/auth-user');
+  assert.equal(firebaseWrites.at(-1).path.endsWith(':onDisconnectCancel'), true);
+});
+
+test('a late GPS subscription is removed without publishing after the screen closes', async t => {
+  authenticate();
+  let removed = 0;
+  const context = {
+    tourId: 'TOUR-1', userId: 'auth-user', mountedRef: { current: true },
+    liveLocationSharingRef: { current: false }, locationWatchRef: { current: null },
+    activeLiveLocationScopeRef: { current: null }, setCurrentCoords: () => {},
+    setLocationAccuracy: () => {}, setLiveLocationUpdating: () => {},
+  };
+  const nativeLocation = locationApi;
+  t.mock.method(nativeLocation, 'getCurrentPositionAsync', async () => ({
+    coords: { latitude: 56, longitude: -4, accuracy: 4 },
+  }));
+  t.mock.method(nativeLocation, 'watchPositionAsync', async () => {
+    context.mountedRef.current = false;
+    return { remove: () => { removed++; } };
+  });
+  await createSosActions(context).toggleLiveLocation(true);
+  assert.equal(removed, 1);
+  assert.equal(context.locationWatchRef.current, null);
+  assert.deepEqual(firebaseWrites, []);
+});
+test('a cancelled SOS cannot pass its delayed coordinates to a later countdown', async t => {
+  const context = {
+    ...scope('passenger-a'), mode: 'passenger', emergencyNumber: '999',
+    trustedContacts: [], mountedRef: { current: true },
+    sosTimerRef: { current: null }, sosCoordsRef: { current: null }, sosCountdownRef: { current: 5 },
+    setSosActive: () => {}, setSosCountdown: () => {}, setLocationAccuracy: () => {},
+  };
+  const actions = createSosActions(context);
+  let resolveFirst;
+  const pending = new Promise(resolve => { resolveFirst = resolve; });
+  const gps = t.mock.method(locationApi, 'getCurrentPositionAsync', () => pending);
+  const first = actions.startSOS();
+  await new Promise(resolve => setImmediate(resolve));
+  actions.cancelSOS();
+  gps.mock.mockImplementation(async () => ({ coords: { latitude: 56, longitude: -4 } }));
+  t.after(() => actions.cancelSOS());
+  await actions.startSOS();
+  resolveFirst({ coords: { latitude: 57, longitude: -5 } });
+  await first;
+  assert.deepEqual(context.sosCoordsRef.current, { latitude: 56, longitude: -4 });
+  assert.equal(fetchCalls.length, 0);
 });

@@ -28,7 +28,13 @@ const EMPTY_QUEUE_SUMMARY = Object.freeze({
 });
 
 // ==================== SOS BUTTON COMPONENT ====================
-export default function SafetySupportScreen({
+export default function SafetySupportScreen(props) {
+  const tourId = resolveTourId(props.tourData?.id, props.tourData?.tourCode);
+  const key = JSON.stringify([tourId, props.userId, props.principalId, props.mode]);
+  return <SafetySession key={key} {...props} />;
+}
+
+function SafetySession({
   onBack,
   tourData,
   bookingData,
@@ -57,30 +63,32 @@ export default function SafetySupportScreen({
   // Live location state
   const [liveLocationSharing, setLiveLocationSharing] = useState(false);
   const [liveLocationUpdating, setLiveLocationUpdating] = useState(false);
-  const [currentCoords, setCurrentCoords] = useState(null);
   const [locationAccuracy, setLocationAccuracy] = useState(null);
   const [liveLocationLastUpdate, setLiveLocationLastUpdate] = useState(null);
   const locationWatchRef = useRef(null);
   const liveLocationSharingRef = useRef(false);
   const activeLiveLocationScopeRef = useRef(null);
 
-  useEffect(() => () => {
-    mountedRef.current = false;
-    historyRequestSeqRef.current += 1;
-    if (sosTimerRef.current) {
-      clearInterval(sosTimerRef.current);
-      sosTimerRef.current = null;
-    }
-    if (locationWatchRef.current) {
-      locationWatchRef.current.remove();
-      locationWatchRef.current = null;
-    }
-    const activeScope = activeLiveLocationScopeRef.current;
-    if (liveLocationSharingRef.current && activeScope?.tourId && activeScope?.userId) {
-      updateLiveLocationSharing(activeScope.tourId, activeScope.userId, false).catch(() => {});
-      liveLocationSharingRef.current = false;
-      activeLiveLocationScopeRef.current = null;
-    }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      historyRequestSeqRef.current += 1;
+      if (sosTimerRef.current) {
+        clearInterval(sosTimerRef.current);
+        sosTimerRef.current = null;
+      }
+      if (locationWatchRef.current) {
+        locationWatchRef.current.remove();
+        locationWatchRef.current = null;
+      }
+      const activeScope = activeLiveLocationScopeRef.current;
+      if (activeScope?.tourId && activeScope?.userId) {
+        updateLiveLocationSharing(activeScope.tourId, activeScope.userId, false).catch(() => {});
+        liveLocationSharingRef.current = false;
+        activeLiveLocationScopeRef.current = null;
+      }
+    };
   }, []);
 
   // Contacts state
@@ -106,6 +114,7 @@ export default function SafetySupportScreen({
   const userName = bookingData?.passengerNames?.[0] || (isDriver ? tourData?.driverName : 'Passenger');
   const safetyQueueScope = useMemo(() => ({
     tourId,
+    authUid: userId,
     principalId: principalId || userId,
     role: mode === 'driver' ? 'driver' : 'passenger',
   }), [mode, principalId, tourId, userId]);
@@ -119,6 +128,7 @@ export default function SafetySupportScreen({
   const [offlineQueueCount, setOfflineQueueCount] = useState(0);
   const [offlineQueueSummary, setOfflineQueueSummary] = useState(EMPTY_QUEUE_SUMMARY);
   const [syncingOfflineQueue, setSyncingOfflineQueue] = useState(false);
+  const [replayPaused, setReplayPaused] = useState(false);
 
   // Animation
   const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -171,19 +181,28 @@ export default function SafetySupportScreen({
   }, [safetyPrincipalId]);
 
   useEffect(() => {
+    setReplayPaused(false);
     checkOfflineQueueRef.current?.();
-  }, [safetyQueueScope]);
+  }, [isConnected, safetyQueueScope]);
+
+  useEffect(() => {
+    if (!replayPaused || !isConnected) return undefined;
+    const timer = setTimeout(() => setReplayPaused(false), 15000);
+    return () => clearTimeout(timer);
+  }, [isConnected, replayPaused]);
 
   // Process offline queue when connected
   useEffect(() => {
-    if (isConnected && offlineQueueSummary.readyToRetry > 0 && !syncingOfflineQueue) {
+    if (isConnected && offlineQueueSummary.readyToRetry > 0 && !syncingOfflineQueue && !replayPaused) {
       setSyncingOfflineQueue(true);
       logger.info('SafetySupportScreen', 'Processing offline safety queue after reconnect', {
         userId: maskIdentifier(userId),
         offlineQueueCount: offlineQueueSummary.total,
       });
-      processOfflineQueue(safetyQueueScope).then(async ({ processed, failed, requiresAttention }) => {
+      processOfflineQueue(safetyQueueScope).then(async ({ processed, failed, requiresAttention, error, reason }) => {
         if (!mountedRef.current) return;
+        // A missing session or storage failure cannot be resolved by re-rendering.
+        if (error || reason === 'auth_required') setReplayPaused(true);
         logger.info('SafetySupportScreen', 'Offline safety queue processed', {
           userId: maskIdentifier(userId),
           processed,
@@ -206,7 +225,7 @@ export default function SafetySupportScreen({
         if (mountedRef.current) setSyncingOfflineQueue(false);
       });
     }
-  }, [isConnected, offlineQueueSummary.readyToRetry, offlineQueueSummary.total, safetyQueueScope, syncingOfflineQueue, userId]);
+  }, [isConnected, offlineQueueSummary.readyToRetry, offlineQueueSummary.total, replayPaused, safetyQueueScope, syncingOfflineQueue, userId]);
 
   useEffect(() => {
     if (!isConnected || !offlineQueueSummary.nextRetryAtMs) return undefined;
@@ -219,9 +238,9 @@ export default function SafetySupportScreen({
 
   const { loadTrustedContacts, checkOfflineQueue, handleRetrySafetyQueue, openDialer, confirmEmergencyCall, handleRequestDriverCall, sendSMS } = createSafetyContactActions({ emergencyNumber, isConnected, mode, mountedRef, principalId, requestingDriverCall, safetyPrincipalId, safetyQueueScope, setOfflineQueueCount, setOfflineQueueSummary, setRequestingDriverCall, setSyncingOfflineQueue, setTrustedContacts, syncingOfflineQueue, tourId, userId });
 
-  const { startSOS, confirmAccessibleSOS, cancelSOS, toggleLiveLocation } = createSafetySosActions({ activeLiveLocationScopeRef, bookingData, checkOfflineQueue, confirmEmergencyCall, currentCoords, emergencyNumber, includeLocation, isConnected, liveLocationSharingRef, liveLocationUpdating, locationWatchRef, mode, mountedRef, openDialer, operationsNumber, principalId, sendSMS, setCurrentCoords, setLiveLocationLastUpdate, setLiveLocationSharing, setLiveLocationUpdating, setLocationAccuracy, setSosActive, setSosCountdown, setSosDeliveryState, sosActive, sosCoordsRef, sosCountdownRef, sosTimerRef, tourData, tourId, trustedContacts, userId, userName });
+  const { startSOS, confirmAccessibleSOS, cancelSOS, toggleLiveLocation } = createSafetySosActions({ activeLiveLocationScopeRef, bookingData, checkOfflineQueue, confirmEmergencyCall, emergencyNumber, includeLocation, isConnected, liveLocationSharingRef, liveLocationUpdating, locationWatchRef, mode, mountedRef, openDialer, operationsNumber, principalId, sendSMS, setLiveLocationLastUpdate, setLiveLocationSharing, setLiveLocationUpdating, setLocationAccuracy, setSosActive, setSosCountdown, setSosDeliveryState, sosActive, sosCoordsRef, sosCountdownRef, sosTimerRef, tourData, tourId, trustedContacts, userId, userName });
 
-  const { handleSelectCategory, handleSubmitReport, handleAddContact, handleRemoveContact, loadHistory } = createSafetyReportActions({ bookingData, contactSaving, customMessage, historyRequestSeqRef, includeLocation, isConnected, loadTrustedContacts, mode, mountedRef, newContactName, newContactPhone, principalId, safetyPrincipalId, safetyQueueScope, selectedCategory, selectedSeverity, setContactSaving, setCustomMessage, setLoadingHistory, setNewContactName, setNewContactPhone, setSafetyHistory, setSelectedCategory, setSelectedSeverity, setShowAddContactModal, setShowHistoryModal, setShowReportModal, setSubmitting, submitting, tourId, userId });
+  const { handleSelectCategory, handleSubmitReport, handleAddContact, handleRemoveContact, loadHistory } = createSafetyReportActions({ bookingData, checkOfflineQueue, contactSaving, customMessage, historyRequestSeqRef, includeLocation, isConnected, loadTrustedContacts, mode, mountedRef, newContactName, newContactPhone, principalId, safetyPrincipalId, safetyQueueScope, selectedCategory, selectedSeverity, setContactSaving, setCustomMessage, setLoadingHistory, setNewContactName, setNewContactPhone, setSafetyHistory, setSelectedCategory, setSelectedSeverity, setShowAddContactModal, setShowHistoryModal, setShowReportModal, setSubmitting, submitting, tourId, userId });
 
   checkOfflineQueueRef.current = checkOfflineQueue;
   loadTrustedContactsRef.current = loadTrustedContacts;

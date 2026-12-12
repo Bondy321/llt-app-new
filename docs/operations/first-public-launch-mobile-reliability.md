@@ -93,7 +93,7 @@ Final focused follow-up (24 October): the 125-case mobile batch had 123 passes a
 
 ## Current candidate and recovery identity
 
-The current app version and native runtime are **1.1.1**. New iOS and Android binaries are required for the native Firebase App Check dependencies/configuration. An OTA or the historical 1.0.7 build-15 phone tests do not establish native acceptance for this candidate. The exact-binary phone record and production/provider preparation are in [the first-launch checklist](first-public-launch-2026-10-24.md#exact-binary-phone-acceptance-record); all physical-device rows remain unperformed until evidence is recorded there.
+The current app version and native runtime are **1.1.2**. New iOS and Android binaries are required for the native Firebase App Check dependencies/configuration. An OTA or the historical 1.0.7 build-15 phone tests do not establish native acceptance for this candidate. The exact-binary phone record and production/provider preparation are in [the first-launch checklist](first-public-launch-2026-10-24.md#exact-binary-phone-acceptance-record); all physical-device rows remain unperformed until evidence is recorded there.
 
 Receipt-status recovery may replace only the exact Firebase User object captured by the recovery request. A delayed old-token rejection must not sign out a successor, including a new User object with the same UID. `freshAnonymousAuth` checks the expected object after restoration and each asynchronous preparation stage, and checks the request deadline before further authentication mutations. The mandatory account-deletion service suite covers paused token failure, restoration/storage continuation, deadline expiry and the normal replacement path. The saved receipt remains available when recovery cannot confirm its result.
 
@@ -107,7 +107,7 @@ Remaining owner conditions for the mobile launch are finite:
 2. Configure and verify real iOS/Android Firebase App Check identities, EAS platform files, Android signing/Play Integrity and admin reCAPTCHA Enterprise/TOTP access; complete current store-account requirements.
 3. Deploy the reviewed matching backend/rules/admin/importer release and confirm production tokens are accepted while invalid/missing tokens are rejected. Keep global Command Centre disabled and passenger snapshots enabled.
 4. Complete the authorized disposable GCS generation-precondition check; emulator byte-cleanup evidence does not establish that provider race.
-5. Build both 1.1.1 binaries and complete the existing exact-binary phone matrix: two-phone passenger access/logout, staff enrolment/revocation, cold offline/reconnect/process death, locked-screen tracking and Stop/reassignment, media/older notification targets, and real-content deletion recovery.
+5. Build both 1.1.2 binaries and complete the existing exact-binary phone matrix: two-phone passenger access/logout, staff enrolment/revocation, cold offline/reconnect/process death, locked-screen tracking and Stop/reassignment, media/older notification targets, and real-content deletion recovery.
 6. Record build/commit/backend/device identifiers, required privacy/store disclosures and monitoring, then explicitly approve public publication.
 
 ## Native toolchain compatibility correction
