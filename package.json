@@ -1,6 +1,6 @@
 {
   "name": "lochlomondtravel",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "main": "index.js",
   "scripts": {
     "postinstall": "node scripts/security/dependencyPatches.js",
@@ -22,7 +22,7 @@
     "test:mobile:ota": "npm run test:mobile:auth && npm run test:mobile:services:booking",
     "test:mobile:core": "npm run test:mobile:auth && npm run test:mobile:sync:contract && npm run test:mobile:services:booking && npm run test:mobile:ui:date-time",
     "test:mobile:extended": "npm run test:mobile:sync:engine && npm run test:mobile:services:chat && npm run test:mobile:services:photo && npm run test:mobile:services:notifications && npm run test:mobile:services:itinerary && npm run test:mobile:ux && npm run test:mobile:infra",
-    "test:mobile:auth": "cross-env NODE_ENV=test node --test --test-concurrency=2 tests/appSessionService.test.js tests/driverSessionReconciliation.test.js tests/driverSessionMountedLifecycle.test.js tests/logoutLifecycle.behavior.test.js tests/notificationDeviceDeadline.test.js tests/logoutRetryHook.test.js tests/loginFlow.test.js tests/LoginScreen.behavior.test.js tests/offlineLoginResolver.test.js tests/passengerDataBoundary.test.js tests/identityService.test.js tests/validateBookingReference.driver.test.js tests/validateBookingReference.passengerVerifier.test.js tests/mobileLaunchBoundaries.test.js tests/mobileReliabilityJourneys.test.js",
+    "test:mobile:auth": "cross-env NODE_ENV=test node --test --test-concurrency=2 tests/appSessionService.test.js tests/driverSessionReconciliation.test.js tests/driverSessionMountedLifecycle.test.js tests/logoutLifecycle.behavior.test.js tests/notificationDeviceDeadline.test.js tests/logoutRetryHook.test.js tests/loginFlow.test.js tests/LoginScreen.behavior.test.js tests/offlineLoginResolver.test.js tests/passengerDataBoundary.test.js tests/identityService.test.js tests/validateBookingReference.driver.test.js tests/validateBookingReference.passengerVerifier.test.js tests/mobileLaunchBoundaries.test.js tests/mobileReliabilityJourneys.test.js tests/stableIdentity.integration.test.js",
     "test:mobile:sync:contract": "cross-env NODE_ENV=test node --test --test-concurrency=2 tests/unifiedSyncStatus.test.js tests/manifestSyncState.test.js tests/passengerManifestSyncLabels.test.js tests/syncUiContract.test.js tests/uxAndBackend.contracts.test.js tests/tourHomeActionPlanner.test.js",
     "test:mobile:sync:engine": "cross-env NODE_ENV=test node --test --test-concurrency=2 tests/offlineSyncService.test.js tests/offlineSyncScopePurge.test.js tests/driverOperationalLifecycleService.test.js tests/driverManifestCacheService.test.js tests/driverTourPackMobileFoundation.test.js tests/driverTourPackCommandCentre.test.js tests/driverTourPackFeatureFlag.test.js tests/driverTourPackActionService.test.js tests/useDriverTourPack.test.js __tests__/offlineSyncService.test.js __tests__/offlineQueueing.test.js __tests__/persistenceProvider.test.js",
     "test:mobile:services:booking": "cross-env NODE_ENV=test node --test --test-concurrency=2 tests/joinTour.test.js tests/getTourManifest.test.js tests/driverAssignmentContract.test.js tests/assignDriverToTour.cleanup.test.js tests/manifestReconciliation.test.js tests/manifestRosterIdentity.mobile.test.js tests/passengerTripController.test.js tests/passengerTripHook.test.js tests/passengerTripContacts.behavior.test.js tests/passengerTrip.behavior.test.js",
@@ -31,10 +31,10 @@
     "test:mobile:services:notifications": "cross-env NODE_ENV=test node --test --test-concurrency=2 tests/notificationService.behavior.test.js tests/notificationInboxService.test.js tests/notificationRegistrationCoordinator.test.js",
     "test:mobile:services:itinerary": "cross-env NODE_ENV=test node --test --test-concurrency=2 tests/itineraryService.test.js tests/itinerarySyncPresentation.test.js tests/ItineraryScreen.behavior.test.js",
     "test:mobile:ui:date-time": "cross-env NODE_ENV=test node --test --test-concurrency=2 tests/pickupTimeParser.test.js tests/pickupPresentation.test.js tests/itineraryDateParser.test.js tests/itineraryPresentation.test.js tests/timeUtils.test.js",
-    "test:mobile:ux": "cross-env NODE_ENV=test node --test --test-concurrency=2 tests/swipeHomeNavigation.test.js tests/chatSwipeReplyGesture.test.js tests/imageViewerPagerState.test.js tests/driverLocation.test.mjs tests/driverLocation.multidevice.test.mjs tests/driverLocation.lifecycle.test.mjs tests/driverLocationSharing.behavior.test.js tests/bookingLeadPhone.test.js tests/DriverTourPackScreen.behavior.test.js tests/postLoginScreens.behavior.test.js tests/appScreens.behavior.test.js tests/driverTrackingController.test.mjs tests/driverTrackingRuntime.test.js tests/driverTrackingRest.test.mjs tests/driverTrackingUI.test.js",
+    "test:mobile:ux": "cross-env NODE_ENV=test node --test --test-concurrency=2 tests/swipeHomeNavigation.test.js tests/chatSwipeReplyGesture.test.js tests/imageViewerPagerState.test.js tests/driverLocation.test.mjs tests/driverLocation.multidevice.test.mjs tests/driverLocation.lifecycle.test.mjs tests/driverLocationSharing.behavior.test.js tests/bookingLeadPhone.test.js tests/DriverTourPackScreen.behavior.test.js tests/postLoginScreens.behavior.test.js tests/appScreens.behavior.test.js tests/driverTrackingController.test.mjs tests/driverTrackingRuntime.test.js tests/driverTrackingRest.test.mjs tests/driverTrackingUI.test.js tests/appRouteHistory.test.js tests/frontendHardening.contract.test.js",
     "test:mobile:infra": "cross-env NODE_ENV=test node --test --test-concurrency=2 tests/firebase.initHealth.test.js tests/appMetadata.test.js tests/opsAlertService.test.js tests/validateExpoPublicEnv.test.js tests/accountDeletionService.test.js tests/accountDeletionStartup.test.js tests/AccountDeletionPendingScreen.behavior.test.js tests/accountDeletionMobileAdversarial.test.js tests/AppErrorBoundary.behavior.test.js tests/safetyService.queue.test.js __tests__/optionalServiceLoader.test.js tests/AccountPrivacyScreen.behavior.test.js tests/bookingNetworkDeadline.test.js",
-    "test:functions:scripts": "cross-env NODE_ENV=test node --test --test-concurrency=2 tests/appSessionLifecycle.test.js tests/functions.scripts.test.js tests/functions.photoVariants.test.js tests/functions.groupPhotoSecurity.test.js tests/functions.driverAssignment.test.js tests/functions.driverAssignmentConcurrency.test.js tests/functions.driverLocationCleanup.test.js tests/functions.driverLocationProjection.test.js tests/functions.driverLocationPickup.test.js tests/functions.liveStateRollout.test.js tests/functions.strictRulesPreflight.test.js tests/functions.chatPresenceProjection.test.js tests/functions.chatPresenceCleanup.test.js tests/functions.passengerCustomClaims.test.js tests/functions.roleTransitionClaims.test.js tests/functions.loginHardening.test.js tests/functions.driverDevicePolicy.test.js tests/functions.driverPolicyConcurrency.test.js tests/functions.tourDateIndexes.test.js tests/functions.chatDelivery.test.js tests/functions.safetyDelivery.test.js tests/notificationPublication.test.js tests/notificationReliability.functions.test.js tests/notificationRetention.functions.test.js tests/notificationRetentionPreparation.functions.test.js tests/notificationRetentionLifecycleHardening.test.js tests/notificationRetentionProtocol.functions.test.js tests/notificationAudienceAuthority.test.js tests/notificationDeviceSafetyAuthority.test.js tests/notificationAudienceEfficiency.test.js tests/notificationMarketingAudience.test.js tests/functions.adminDashboardProjection.test.js tests/dashboardPassengerPolicyParity.test.js tests/manualPassengerBooking.test.js tests/sourceRoster.test.js tests/passengerIdentitySecurity.test.js tests/driverTourPackPublisher.test.js tests/driverTourPackOperations.test.js tests/driverTourPackIssueMigration.test.js tests/driverTourPackExpiryCleanup.test.js tests/driverTourPackBoundary.contract.test.js tests/functions.accountDeletion.test.js tests/functions.accountDeletionConcurrency.test.js tests/functions.accountDeletionRetention.test.js tests/passengerTripSnapshot.functions.test.js tests/passengerTripCors.functions.test.js tests/passengerTripSignals.functions.test.js tests/passengerTrip.integration.test.js tests/functions.driverTrackingSessions.test.js tests/functions.coachTracking.test.js tests/functions.driverLoginAssignment.test.js tests/passengerLoginSource.test.js tests/functions.tourDeletionRepeat.test.js tests/staffAdministration.test.js tests/staffEnrolmentRetention.test.js tests/tourMutation.test.js tests/mediaLaunchBoundary.test.js tests/accountDeletionHealth.test.js tests/shallowKeys.test.js tests/storageDeletionBoundaries.test.js",
-    "test:web-admin": "npm --prefix web-admin run test",
+    "test:functions:scripts": "cross-env NODE_ENV=test node --test --test-concurrency=2 tests/appSessionLifecycle.test.js tests/functions.scripts.test.js tests/functions.photoVariants.test.js tests/functions.groupPhotoSecurity.test.js tests/functions.driverAssignment.test.js tests/functions.driverAssignmentConcurrency.test.js tests/functions.driverLocationCleanup.test.js tests/functions.driverLocationProjection.test.js tests/functions.driverLocationPickup.test.js tests/functions.liveStateRollout.test.js tests/functions.strictRulesPreflight.test.js tests/functions.chatPresenceProjection.test.js tests/functions.chatPresenceCleanup.test.js tests/functions.passengerCustomClaims.test.js tests/functions.roleTransitionClaims.test.js tests/functions.loginHardening.test.js tests/functions.driverDevicePolicy.test.js tests/functions.driverPolicyConcurrency.test.js tests/functions.tourDateIndexes.test.js tests/functions.chatDelivery.test.js tests/functions.safetyDelivery.test.js tests/notificationPublication.test.js tests/notificationReliability.functions.test.js tests/notificationRetention.functions.test.js tests/notificationRetentionPreparation.functions.test.js tests/notificationRetentionLifecycleHardening.test.js tests/notificationRetentionProtocol.functions.test.js tests/notificationAudienceAuthority.test.js tests/notificationDeviceSafetyAuthority.test.js tests/notificationAudienceEfficiency.test.js tests/notificationMarketingAudience.test.js tests/functions.adminDashboardProjection.test.js tests/dashboardPassengerPolicyParity.test.js tests/manualPassengerBooking.test.js tests/sourceRoster.test.js tests/passengerIdentitySecurity.test.js tests/driverTourPackPublisher.test.js tests/driverTourPackOperations.test.js tests/driverTourPackIssueMigration.test.js tests/driverTourPackExpiryCleanup.test.js tests/driverTourPackBoundary.contract.test.js tests/functions.accountDeletion.test.js tests/functions.accountDeletionConcurrency.test.js tests/functions.accountDeletionRetention.test.js tests/passengerTripSnapshot.functions.test.js tests/passengerTripCors.functions.test.js tests/passengerTripSignals.functions.test.js tests/passengerTrip.integration.test.js tests/functions.driverTrackingSessions.test.js tests/functions.coachTracking.test.js tests/functions.driverLoginAssignment.test.js tests/passengerLoginSource.test.js tests/functions.tourDeletionRepeat.test.js tests/staffAdministration.test.js tests/staffEnrolmentRetention.test.js tests/tourMutation.test.js tests/mediaLaunchBoundary.test.js tests/accountDeletionHealth.test.js tests/shallowKeys.test.js tests/storageDeletionBoundaries.test.js tests/operationsTerminalWarnings.test.js",
+    "test:web-admin": "node --test tests/tourCsvService.test.js && npm --prefix web-admin run test",
     "efficiency:check": "cross-env NODE_ENV=test node --test --test-concurrency=2 tests/notificationAudienceEfficiency.test.js tests/notificationMarketingAudience.test.js tests/functions.adminDashboardProjection.test.js tests/efficiency/*.test.js && npm --prefix web-admin run test:efficiency",
     "test:emulators": "npm run test:emulators:firebase-rules",
     "test:emulators:firebase-rules": "node ./node_modules/firebase-tools/lib/bin/firebase.js emulators:exec --project demo-llt-rules --only database,storage \"node --test --test-concurrency=1 tests/firebaseRules/appSessions.rules.test.js tests/firebaseRules/driverLocationService.rules.test.js tests/firebaseRules/driverTrackingSessions.rules.test.js tests/firebaseRules/driverTrackingService.rules.test.js tests/firebaseRules/reactions.rules.test.js tests/firebaseRules/manifest.rules.test.js tests/firebaseRules/photoVariants.rules.test.js tests/firebaseRules/tours.rules.test.js tests/firebaseRules/drivers.rules.test.js tests/firebaseRules/accountDeletion.rules.test.js tests/firebaseRules/contentReports.rules.test.js tests/firebaseRules/broadcasts.rules.test.js tests/firebaseRules/logs.rules.test.js tests/firebaseRules/notifications.rules.test.js tests/firebaseRules/efficiencyProjections.rules.test.js tests/firebaseRules/notificationQueues.integration.test.js tests/firebaseRules/safetyAlerts.rules.test.js tests/firebaseRules/identity.rules.test.js tests/firebaseRules/driverTourPacks.rules.test.js tests/firebaseRules/storage.rules.test.js tests/firebaseRules/passengerTrip.rules.test.js tests/firebaseRules/sourcePassengerScope.rules.test.js tests/firebaseRules/coachTracking.rules.test.js tests/backfillAdminDashboard.emulator.test.js\"",
@@ -77,14 +77,14 @@
   "dependencies": {
     "@expo/vector-icons": "^15.0.3",
     "@react-native-async-storage/async-storage": "2.2.0",
-    "@react-native-clipboard/clipboard": "^1.16.3",
+    "@react-native-clipboard/clipboard": "^1.17.2",
     "@react-native-community/netinfo": "11.5.2",
-    "@react-native-firebase/app": "27.0.0",
-    "@react-native-firebase/app-check": "27.0.0",
-    "babel-preset-expo": "~55.0.24",
-    "expo": "~55.0.31",
+    "@react-native-firebase/app": "27.2.0",
+    "@react-native-firebase/app-check": "27.2.0",
+    "babel-preset-expo": "~55.0.25",
+    "expo": "~55.0.32",
     "expo-build-properties": "~55.0.18",
-    "expo-dev-client": "~55.0.40",
+    "expo-dev-client": "~55.0.41",
     "expo-device": "~55.0.21",
     "expo-file-system": "~55.0.26",
     "expo-font": "~55.0.8",
@@ -93,7 +93,7 @@
     "expo-image-manipulator": "~55.0.21",
     "expo-image-picker": "~55.0.24",
     "expo-linear-gradient": "~55.0.18",
-    "expo-location": "~55.1.14",
+    "expo-location": "~55.1.15",
     "expo-media-library": "~55.0.21",
     "expo-notifications": "~55.0.27",
     "expo-secure-store": "~55.0.18",
@@ -106,7 +106,7 @@
     "react-native": "0.83.10",
     "react-native-maps": "1.27.2",
     "react-native-safe-area-context": "~5.6.2",
-    "react-native-web": "^0.21.0"
+    "react-native-web": "^0.21.4"
   },
   "devDependencies": {
     "@babel/core": "^7.29.7",
@@ -126,7 +126,7 @@
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-unused-imports": "^4.4.1",
-    "firebase-tools": "^15.26.0",
+    "firebase-tools": "^15.39.0",
     "globals": "^17.11.0",
     "react-test-renderer": "19.2.0",
     "typescript": "^5.9.3"
@@ -149,15 +149,26 @@
       "uuid": "^11.1.1"
     },
     "zod@>=4.0.0 <4.6.6": "4.6.6",
-    "@expo/cli@55.0.36": {
-      "zod": "4.6.6"
-    },
     "body-parser@>=1.0.0 <2.0.0": "1.20.9",
     "body-parser@>=2.0.0 <3.0.0": "2.4.0",
     "undici@>=6.0.0 <6.29.1": "6.29.1",
     "undici@>=8.0.0 <8.12.2": "8.12.2",
     "firebase-tools": {
       "tar": "8.1.7"
+    },
+    "@expo/cli@55.0.37": {
+      "zod": "4.6.6"
+    },
+    "@react-native/dev-middleware": {
+      "chromium-edge-launcher": "0.3.0"
+    },
+    "babel-plugin-istanbul": {
+      "test-exclude": "8.0.0"
+    },
+    "glob@>=7 <14.0.6": "14.0.9",
+    "minimatch@>=7 <11.0.8": "11.0.12",
+    "@google-cloud/pubsub": {
+      "@opentelemetry/core": "2.12.1"
     }
   },
   "private": true

@@ -4,7 +4,7 @@ Prepared 8 October 2026 for launch preparation. The scope is dependency compatib
 
 ## 12 December 2026 update
 
-The 1.1.1 mobile candidate carries the December dependency update. The release
+The 1.1.2 mobile candidate carries the December dependency update. The release
 compatibility check includes root overrides in the runtime identity. Build
 matching binaries before device acceptance or delivery.
 
@@ -14,11 +14,14 @@ supports its extraction API. The archive regression covers creating an archive
 with Firebase tooling, serving it locally and installing its headers with
 node-gyp. Expo signing uses upstream Forge 1.4.4. The admin router is 7.18.7.
 
-Three direct moderate findings remain in the root tree. Expo and React Native
-tooling still require older glob and minimatch majors. The Firebase CLI uses
-Google Cloud Pub/Sub 5, which requires OpenTelemetry Core 1.x. Their compatible
-version ranges exclude releases that resolve all three. The release audit
-continues to report the affected packages and their dependants.
+The 1.1.2 refresh pins glob 14.0.9 and minimatch 11.0.12 in affected
+ranges. The Edge launcher 0.3.0 removes its legacy rimraf dependency, and
+Istanbul uses test-exclude 8 for the current glob API. Pub/Sub retains its
+5.x interface with the patched OpenTelemetry Core 2.12.1 propagator.
+The security suite exercises native schema generation, the debugger launcher,
+coverage selection, archive patterns and Pub/Sub trace headers. Recheck
+these consumers when upgrading Expo or Firebase CLI and remove overrides
+when the parent dependencies support patched versions directly.
 
 ## October baseline
 

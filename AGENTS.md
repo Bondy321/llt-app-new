@@ -4,7 +4,7 @@ Welcome, Agent. This file is the operational source of truth for contributors wo
 
 For the first public launch, complete implementation and verification, then deliver through the actual protected-branch PR/CI rules in both repositories. Do not force-push or bypass protections. Ordinary pushes must never publish an OTA. Native/TestFlight/customer publication requires an explicit manual action for the reviewed exact commit with successful checks and matching backend/rules/provider prerequisites. This task authorizes repository delivery and isolated verification, not production deployment, shared resets, customer messages or app/store publication.
 
-Last updated: October 24, 2026
+Last updated: December 12, 2026
 
 Architecture source of truth: start with `docs/architecture/overview.md`, then follow `module-boundaries.md` and the runtime-specific document. Account deletion is specified by `docs/data-contracts/account-deletion.md`, ADR 0009 and `docs/operations/account-deletion.md`; do not duplicate or weaken that preservation boundary. Keep `App.js` and `functions/index.js` as composition roots; preserve compatibility facades; place Firebase, HTTP, and persistence access behind adapters; update canonical contracts and generated copies together; run `npm run verify:refactor` for structural changes. The detailed rationale lives in `docs/architecture/decisions/` and should not be duplicated here.
 Source membership, cancellation and boarding identity are specified in `docs/data-contracts/source-passenger-roster.md`. Missing passenger email is expected roster-only data, not an import error. Preserve private archives, manual additions, generation fences and encoded boarding identity; never infer source membership from pickup/email reports or merge old positional history into a new roster.
@@ -51,8 +51,9 @@ Backend region rule:
 
 Mobile:
 
-- Expo SDK `55` (`expo ~55.0.31`)
+- Expo SDK `55` (`expo ~55.0.32`)
 - React Native `0.83.10`
+- Mobile runtime `1.1.2`, React Native Firebase app and App Check `27.2.0`
 - React `19.2.0`
 - Firebase JS SDK `12.19.0` (mobile lockfile resolution)
 - `expo-notifications ~55.0.27`
@@ -66,11 +67,11 @@ Mobile:
 
 Web admin:
 
-- React `19.2.8` (lockfile resolution)
+- React `19.3.1` (lockfile resolution)
 - Vite `7.3.7` (pinned security patch)
 - Mantine `8.3.18` (lockfile resolution)
-- React Router `7.18.2` (lockfile resolution)
-- Firebase JS SDK `12.17.1` (lockfile resolution)
+- React Router `7.18.7` (lockfile resolution)
+- Firebase JS SDK `12.19.0` (lockfile resolution)
 - Vitest `4.1.12` (pinned security patch)
 
 Functions:
@@ -78,10 +79,10 @@ Functions:
 - Cloud Functions Gen 2 only
 - Node runtime target `22`
 - Node security floor: `22.23.4` for Functions verification; `24.22.1` for CI/EAS tooling. Run `node scripts/security/nodeRuntimeTrust.js` before dependency installation or release tools. It checks the executable and bundled/effective CA stores; a managed `nodejs22` label alone is not deployed patch evidence. See `docs/dependency-security-patches.md`.
-- `firebase-functions 7.3.2` (lockfile resolution)
+- `firebase-functions 7.4.0` (lockfile resolution)
 - `firebase-admin 13.10.0` (lockfile resolution)
 - `expo-server-sdk 4.0.0` (lockfile resolution)
-- `sharp 0.35.3` (lockfile resolution)
+- `sharp 0.35.6` (lockfile resolution)
 
 ---
 
