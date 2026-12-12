@@ -36,17 +36,22 @@ const buildDelivery = (job, nowMs) => {
   }
   return delivery;
 };
-const guardedDeliveryMerge = (ref, jobId, patch) => ref.transaction((current) => {
+const isOlderProjection = (current, patch) => {
+  const previous = Number(current.deliverySequence || 0);
+  const next = Number(patch.deliverySequence || 0);
+  if (next !== previous) return next < previous;
+  const rank = statusRank(projectedStatus(patch)) - statusRank(projectedStatus(current));
+  if (rank !== 0) return rank < 0;
+  return Boolean(current.deliveryJobId || current.notificationDeliveryJobId)
+    && projectionTime(current) > projectionTime(patch);
+};
+
+const guardedDeliveryMerge = (ref, jobId, patch, noticeId = null) => ref.transaction((current) => {
   if (!current) return current;
+  if (noticeId && current.noticeId !== noticeId) return current;
   if (current.deliveryJobId && current.deliveryJobId !== jobId) return current;
   if (current.notificationDeliveryJobId && current.notificationDeliveryJobId !== jobId) return current;
-  const previousSequence = Number(current.deliverySequence || 0);
-  const nextSequence = Number(patch.deliverySequence || 0);
-  if (nextSequence < previousSequence) return current;
-  if (nextSequence === previousSequence) {
-    const rank = statusRank(projectedStatus(patch)) - statusRank(projectedStatus(current));
-    if (rank < 0 || (rank === 0 && projectionTime(current) > projectionTime(patch))) return current;
-  }
+  if (isOlderProjection(current, patch)) return current;
   const completedAtMs = current.deliveryCompletedAtMs && patch.deliveryCompletedAtMs
     ? Math.min(Number(current.deliveryCompletedAtMs), Number(patch.deliveryCompletedAtMs))
     : (current.deliveryCompletedAtMs || patch.deliveryCompletedAtMs);
@@ -68,7 +73,7 @@ const syncPackStatus = (db, job, delivery, nowMs) => guardedDeliveryMerge(db.ref
       notificationSkipReasons: delivery.skipReasons,
       notificationUpdatedAtMs: nowMs,
       deliveryJobId: job.jobId,
-    });
+    }, job.navigation?.noticeId);
 const buildSafetyDeliveryUpdate = (job, delivery, nowMs) => ({
       deliverySequence: delivery.deliverySequence,
       notificationDeliveryStatus: job.status,

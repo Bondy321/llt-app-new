@@ -12,7 +12,6 @@ import {
   hasOwn,
   logger,
   maskIdentifier,
-  permissionStateDescriptions,
   realtimeDb,
   resolveNotificationUserId,
   validatePreferences,
@@ -28,10 +27,35 @@ import { updateNotificationPreferences } from './notificationDeviceApiService';
 
 const { resolveAppVersionMetadata } = appMetadataModule;
 
+// Account switches and auth hydration may finish while the OS prompt is open.
+const assertSaveOwner = (uid, options) => {
+  if ((options.expectedAuthUid && options.expectedAuthUid !== uid)
+    || (options.appSession?.authUid && options.appSession.authUid !== uid)
+    || (options.isCurrent && !options.isCurrent())) {
+    throw new Error('Notification session changed.');
+  }
+};
+
+const sessionFields = (session) => {
+  if (!session) return {};
+  if (!session.sessionId || !Number.isSafeInteger(session.sessionRevision) || session.sessionRevision <= 0
+    || (session.expiresAtMs && session.expiresAtMs <= Date.now())) {
+    throw new Error('Notification session expired.');
+  }
+  return {
+    appSessionId: session.sessionId,
+    appSessionRevision: session.sessionRevision,
+    tourId: session.tourId || null,
+    operationalEligible: Boolean(session.tourId),
+  };
+};
+
 export const saveUserPreferences = async (userId, preferences, options = {}) => {
+  let deviceSaved = false;
   try {
     // Validate inputs
     const validatedUserId = resolveNotificationUserId(userId);
+    assertSaveOwner(validatedUserId, options);
     const validatedPreferences = validatePreferences(preferences);
     logger.info('NotificationService', 'Preference save started', {
       userId: maskIdentifier(validatedUserId),
@@ -47,13 +71,10 @@ export const saveUserPreferences = async (userId, preferences, options = {}) => 
 
     // Verify the remote destination before triggering an OS permission prompt.
     // Permission decisions can take human time, so keep a bounded one-minute gate.
-    const preferenceSourceRef = options?.marketingOnly
-      ? realtimeDb.ref(`notification_devices/${validatedUserId}`)
-      : userRef;
-    const userSnapshot = await withTimeout(
-      preferenceSourceRef.once('value'),
-      'Existing preferences fetch timeout',
-    );
+    const existingRemotePreferences = await getUserPreferences(validatedUserId, {
+      throwOnError: true, preferDevice: options.marketingOnly, canonicalMarketing: true,
+    }) || DEFAULT_NOTIFICATION_PREFERENCES;
+    assertSaveOwner(validatedUserId, options);
     const suppliedPermissionState = options?.permissionState;
     const permissionProbe = suppliedPermissionState?.state
       ? { success: true, data: suppliedPermissionState }
@@ -63,17 +84,9 @@ export const saveUserPreferences = async (userId, preferences, options = {}) => 
         persistState: false,
       }), 'Permission check timeout', 60_000);
 
-    const rawExistingData = userSnapshot.val() || {};
-    const existingUserData = options?.marketingOnly
-      ? { preferences: { marketing: rawExistingData.marketingPreferences || {} } }
-      : rawExistingData;
-    logger.debug('NotificationService', 'Existing notification preference record loaded', {
-      userId: maskIdentifier(validatedUserId),
-      hasExistingPreferences: Boolean(existingUserData.preferences),
-      pushTokenStatus: existingUserData.pushTokenStatus || null,
-      permissionState: existingUserData.pushPermissionState || null,
-    });
-    const existingRemotePreferences = normalizeNotificationPreferences(existingUserData.preferences);
+    if (!permissionProbe?.success || !permissionProbe.data?.state) {
+      throw new Error('Could not check notification permissions.');
+    }
     const incomingPreferences = normalizeNotificationPreferences(validatedPreferences);
     const incomingSource = extractPreferenceSource(validatedPreferences);
 
@@ -95,9 +108,12 @@ export const saveUserPreferences = async (userId, preferences, options = {}) => 
       ...(existingRemotePreferences.marketing || {}),
     };
 
+    let editsMarketing = false;
     if (incomingSource?.marketing && typeof incomingSource.marketing === 'object') {
       TOUR_NOTIFICATION_CATEGORY_KEYS.forEach((key) => {
-        if (hasMarketingPreferenceInput(incomingSource.marketing, key)) {
+        if (hasMarketingPreferenceInput(incomingSource.marketing, key)
+          && (!options.initialMarketing || options.initialMarketing[key] !== incomingPreferences.marketing[key])) {
+          editsMarketing = true;
           mergedMarketing[key] = incomingPreferences.marketing[key];
         }
       });
@@ -108,88 +124,29 @@ export const saveUserPreferences = async (userId, preferences, options = {}) => 
       marketing: mergedMarketing,
     };
 
-    const permissionState = permissionProbe?.success
-      ? permissionProbe.data
-      : {
-        state: 'unavailable',
-        granted: false,
-        canAskAgain: false,
-        status: 'unavailable',
-        description: permissionProbe?.error || permissionStateDescriptions.unavailable,
-      };
-
+    const permissionState = permissionProbe.data;
+    const token = permissionState.granted
+      ? await registerForPushNotificationsAsync(3, { permissionGranted: true })
+      : null;
     const nowIso = new Date().toISOString();
-    const updateServerProjection = (pushToken = null) => updateNotificationPreferences({
-      pushToken,
+    const appVersionMetadata = resolveAppVersionMetadata({ constants: Constants, platform: Platform });
+
+    // The device endpoint owns consent and performs its own bounded retries.
+    // A transient Expo lookup failure must not retire a working token.
+    assertSaveOwner(validatedUserId, options);
+    const result = await updateNotificationPreferences({
+      ...sessionFields(options.appSession),
+      ...(token || !permissionState.granted ? { pushToken: token } : {}),
       permissionState: permissionState.state,
       permissionCanAskAgain: permissionState.canAskAgain === true,
-      marketingPreferences: mergedPreferences.marketing,
-      appVersion: Constants.expoConfig?.version || null,
-      appBuild: Constants.expoConfig?.ios?.buildNumber || Constants.expoConfig?.android?.versionCode?.toString() || null,
+      ...(editsMarketing ? { marketingPreferences: mergedMarketing } : {}),
+      appVersion: appVersionMetadata.appVersion,
+      appBuild: appVersionMetadata.appBuild,
       platform: Platform.OS,
-    });
-
-    if (!permissionState.granted) {
-      if (!options?.marketingOnly) {
-        await withTimeout(
-          userRef.update(buildUnavailableTokenPatch({
-            nowIso,
-            existingUserData,
-            permissionState,
-            mergedPreferences,
-          })),
-          'Preferences save timeout'
-        );
-      }
-      await withTimeout(updateServerProjection(), 'Notification consent save timeout');
-
-      logger.info('NotificationService', 'Preferences saved without active push token', {
-        userId: maskIdentifier(validatedUserId),
-        permissionState: permissionState.state,
-        reason: 'permission_not_granted',
-      });
-      return {
-        success: true,
-        warning: 'Preferences saved, but notifications are disabled (no permission or not on physical device)',
-        permissionState,
-      };
-    }
-
-    // 2. Get the token (permission already granted above)
-    const token = await registerForPushNotificationsAsync(3, { permissionGranted: true });
-
-    if (!token) {
-      if (!options?.marketingOnly) {
-        await withTimeout(
-          userRef.update(buildUnavailableTokenPatch({
-            nowIso,
-            existingUserData,
-            permissionState,
-            mergedPreferences,
-          })),
-          'Preferences save timeout'
-        );
-      }
-      await withTimeout(updateServerProjection(), 'Notification consent save timeout');
-
-      logger.warn('NotificationService', 'Preferences saved but push token unavailable', {
-        userId: maskIdentifier(validatedUserId),
-        permissionState: permissionState.state,
-      });
-      return {
-        success: true,
-        warning: 'Preferences saved, but notifications are disabled (no permission or not on physical device)',
-        permissionState,
-      };
-    }
-
-    // 3. Save token and preferences
-    const appVersionMetadata = resolveAppVersionMetadata({
-      constants: Constants,
-      platform: Platform,
-    });
-
-    const updateData = {
+    }, { expectedAuthUid: validatedUserId });
+    deviceSaved = true;
+    assertSaveOwner(validatedUserId, options);
+    const updateData = token ? {
       pushToken: token,
       pushTokenStatus: 'ACTIVE',
       pushTokenUpdatedAt: nowIso,
@@ -205,25 +162,24 @@ export const saveUserPreferences = async (userId, preferences, options = {}) => 
       appVersion: appVersionMetadata.appVersion,
       appBuild: appVersionMetadata.appBuild,
       osVersion: appVersionMetadata.osVersion,
-    };
+    } : permissionState.granted ? { preferences: mergedPreferences, lastUpdated: nowIso }
+      : buildUnavailableTokenPatch({ nowIso, permissionState, mergedPreferences });
 
-    if (!options?.marketingOnly) await withTimeout(userRef.update(updateData), 'Preferences save timeout');
-    await withTimeout(updateServerProjection(token), 'Notification consent save timeout');
+    if (!options.marketingOnly) await withTimeout(userRef.update(updateData), 'Preferences save timeout');
 
-    logger.info('NotificationService', 'Preferences saved with active push token', {
-      userId: maskIdentifier(validatedUserId),
-      permissionState: permissionState.state,
-      deviceOS: Platform.OS,
-      appVersion: appVersionMetadata.appVersion,
-      appBuild: appVersionMetadata.appBuild,
-    });
-    return { success: true, permissionState };
+    const registrationPending = permissionState.granted && (!token
+      || (options.appSession?.tourId && result.device?.operationalEligible === false)
+      || (Object.values(mergedMarketing).some(Boolean) && result.device?.marketingEligible === false));
+    const warning = !permissionState.granted
+      ? 'Preferences saved, but notifications are disabled on this device.'
+      : registrationPending ? 'Preferences saved. Push registration is pending. Please try enabling notifications again.' : null;
+    return { success: true, permissionState, warning, registrationPending: Boolean(registrationPending), preferences: mergedPreferences };
   } catch (error) {
     logger.error('NotificationService', 'Preference save failed', {
       userId: maskIdentifier(userId),
       error: error?.message || String(error),
     });
-    return { success: false, error: error.message };
+    return { success: false, error: error.message, deviceSaved };
   }
 };
 
@@ -349,19 +305,17 @@ export const getUserPreferences = async (userId, options = {}) => {
       throw new Error('Database not initialized');
     }
 
-    const prefsRef = options?.preferDevice
-      ? realtimeDb.ref(`notification_devices/${validatedUserId}`)
-      : realtimeDb.ref(`users/${validatedUserId}/preferences`);
-
-    const snapshot = await withTimeout(
-      prefsRef.once('value'),
-      'Preferences fetch timeout'
-    );
-
-    const sourceValue = snapshot.val() || null;
-    const preferences = options?.preferDevice && sourceValue
-      ? { marketing: sourceValue.marketingPreferences || {} }
-      : sourceValue;
+    // Device consent can change from the login screen, independently of the
+    // legacy profile mirror. Never convert an absent consent into an opt-in.
+    const [profile, device] = await withTimeout(Promise.all([
+      options.preferDevice ? null : realtimeDb.ref(`users/${validatedUserId}/preferences`).once('value'),
+      realtimeDb.ref(`notification_devices/${validatedUserId}`).once('value'),
+    ]), 'Preferences fetch timeout');
+    const source = profile?.val() || null;
+    const marketing = device.val()?.marketingPreferences;
+    const preferences = options.preferDevice || options.canonicalMarketing || marketing
+      ? { ops: extractPreferenceSource(source)?.ops, marketing: marketing || {} }
+      : source;
     const normalizedPreferences = preferences ? normalizeNotificationPreferences(preferences) : null;
     logger.info('NotificationService', 'Preference fetch completed', {
       userId: maskIdentifier(validatedUserId),
@@ -383,13 +337,7 @@ export const getUserPreferences = async (userId, options = {}) => {
   }
 };
 
-export const getNotificationDeviceReadiness = async (userId) => {
-  const validatedUserId = resolveNotificationUserId(userId);
-  if (!realtimeDb) throw new Error('Database not initialized');
-  const snapshot = await withTimeout(
-    realtimeDb.ref(`notification_devices/${validatedUserId}`).once('value'),
-    'Notification readiness fetch timeout',
-  );
+const readDeviceReadiness = (snapshot) => {
   const device = snapshot.val() || {};
   return {
     status: typeof device.status === 'string' ? device.status : 'unregistered',
@@ -399,4 +347,26 @@ export const getNotificationDeviceReadiness = async (userId) => {
     marketingEligible: device.marketingEligible === true,
     updatedAtMs: Number(device.updatedAtMs || 0),
   };
+};
+
+const readinessRef = (userId) => {
+  const validatedUserId = resolveNotificationUserId(userId);
+  if (!realtimeDb) throw new Error('Database not initialized');
+  return realtimeDb.ref(`notification_devices/${validatedUserId}`);
+};
+
+export const getNotificationDeviceReadiness = async (userId) => readDeviceReadiness(
+  await withTimeout(readinessRef(userId).once('value'), 'Notification readiness fetch timeout'),
+);
+
+export const subscribeNotificationDeviceReadiness = (userId, onChange) => {
+  try {
+    const ref = readinessRef(userId);
+    const handleValue = (snapshot) => onChange(readDeviceReadiness(snapshot));
+    ref.on('value', handleValue, () => onChange(null));
+    return () => ref.off('value', handleValue);
+  } catch {
+    onChange(null);
+    return () => {};
+  }
 };

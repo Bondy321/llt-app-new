@@ -28,13 +28,20 @@ const buildTourNotificationId = ({ type, tourId, sourceId }) => {
   return `ntf_${digest}`;
 };
 
+// Compare the entire day, including late changes in long descriptions.
+const serializeDay = (value) => JSON.stringify(value, (_key, part) => {
+  if (typeof part === 'string') return part.replace(/\s+/gu, ' ').trim();
+  if (!part || typeof part !== 'object' || Array.isArray(part)) return part;
+  return Object.fromEntries(Object.keys(part).sort().map(key => [key, part[key]]));
+});
+
 /** @type {(...args: any[]) => any} */
 const normalizeItineraryDaysForDiff = (itinerary = {}) => {
   const days = Array.isArray(itinerary?.days) ? itinerary.days : [];
   const normalized = new Map();
   days.forEach(/** @param {any} day @param {number} index */ (day, index) => {
     const dayNumber = Number.isFinite(Number(day?.day)) ? Number(day.day) : index + 1;
-    normalized.set(dayNumber, compactNotificationText(JSON.stringify(day || {}), 4000));
+    normalized.set(dayNumber, serializeDay(day || {}));
   });
   return normalized;
 };
@@ -151,7 +158,7 @@ const persistTourNotification = async ({ db = admin.database(), record }) => {
   await noticesRef.transaction(/** @param {any} currentValue */ (currentValue) => {
     evictedNoticeIds = [];
     const nextValue = currentValue && typeof currentValue === 'object' ? { ...currentValue } : {};
-    nextValue[record.noticeId] = record;
+    if (!nextValue[record.noticeId]) nextValue[record.noticeId] = record;
 
     const sorted = Object.entries(nextValue).sort(([, left], [, right]) => {
       const timeDelta = Number(left?.createdAtMs || 0) - Number(right?.createdAtMs || 0);

@@ -5,7 +5,10 @@
 const { transactExistingRecord } = require('../../infrastructure/database/existingRecordTransaction');
 
 const { removeClaimedQueueEntry, releaseClaimedQueueEntry, transitionQueuedRecord } = require('./notificationQueues');
-const { finalizeCompletedFanout } = require('./notificationFanoutFinalization');
+const { finalizeCompletedFanout, publishCriticalFanoutWarning } = require('./notificationFanoutFinalization');
+const { syncNotificationSourceStatus } = require('./notificationSourceStatus');
+const { isTerminalNotificationJobStatus } = require('./notificationJobStatus');
+const { resolveFanoutStatus } = require('./notificationWorkerUtils');
 const {
   isNotificationLifecycleRetentionFenced,
   scheduleNotificationRetentionIfEligible,
@@ -16,6 +19,26 @@ const finalizeAndScheduleCompletedFanout = async (
 ) => {
   await finalizeCompletedFanout(db, job, nowMs, syncSourceStatus, publishCriticalWarning);
   await scheduleNotificationRetentionIfEligible(db, job, nowMs);
+};
+
+/** Current-state status refresh is O(1): transition helpers maintain job counters. */
+const refreshNotificationJobStatus = async (db, jobId, nowMs) => {
+  const result = await transactExistingRecord(db.ref(`notification_jobs_v2/${jobId}`), (job) => {
+    if (job.status === 'privacy_deleted' || isNotificationLifecycleRetentionFenced(job, nowMs)) return job;
+    // Do not reopen cancelled/superseded work or stop an unfinished fanout.
+    const preserve = job.status === 'expired' || (!job.fanoutCompletedAtMs && ['queued', 'fanout_in_progress'].includes(job.status));
+    const status = preserve ? job.status : resolveFanoutStatus(job.counts || {});
+    return { ...job, status, updatedAtMs: nowMs,
+      ...(isTerminalNotificationJobStatus(status) ? { completedAtMs: Number(job.completedAtMs || nowMs) } : {}) };
+  });
+  if (!result.applied) return null;
+  const job = result.snapshot.val();
+  const refreshed = { status: job.status, counts: job.counts || {}, job };
+  if (job.status === 'privacy_deleted' || isNotificationLifecycleRetentionFenced(job, nowMs)) {
+    return { ...refreshed, retentionFenced: true };
+  }
+  await finalizeAndScheduleCompletedFanout(db, job, nowMs, syncNotificationSourceStatus, publishCriticalFanoutWarning);
+  return refreshed;
 };
 
 const renewNotificationJobSubmissionFence = async ({
@@ -78,6 +101,7 @@ const settleCompletedFanoutQueue = async ({ jobRef, queueRef, queueKey, queueOwn
 module.exports = {
   expireLeasedNotificationJob,
   finalizeAndScheduleCompletedFanout,
+  refreshNotificationJobStatus,
   renewNotificationJobSubmissionFence,
   settleCompletedFanoutQueue,
 };

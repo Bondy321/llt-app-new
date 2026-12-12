@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import {
   ActivityIndicator,
   StyleSheet,
@@ -36,7 +36,10 @@ const NotificationFeedCard = ({
   onOpen,
   onMarkAll,
   onRetry,
-}) => (
+}) => {
+  const [expanded, setExpanded] = useState(false);
+  const visibleItems = expanded ? items : items.slice(0, 8);
+  return (
   <View style={styles.card}>
     <View style={styles.headerRow}>
       <View style={styles.headingWrap}>
@@ -104,13 +107,13 @@ const NotificationFeedCard = ({
 
     {items.length > 0 ? (
       <View style={styles.list}>
-        {items.slice(0, 8).map((item, index) => (
+        {visibleItems.map((item, index) => (
           <TouchableOpacity
             key={item.id}
             style={[
               styles.item,
               !item.isRead && styles.unreadItem,
-              index === items.slice(0, 8).length - 1 && styles.lastItem,
+              index === visibleItems.length - 1 && styles.lastItem,
             ]}
             onPress={() => onOpen?.(item)}
             accessibilityRole="button"
@@ -133,10 +136,21 @@ const NotificationFeedCard = ({
             {!item.isRead ? <View style={styles.unreadDot} /> : <MaterialCommunityIcons name="chevron-right" size={20} color={COLORS.textMuted} />}
           </TouchableOpacity>
         ))}
+        {items.length > 8 ? (
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityState={{ expanded }}
+            style={styles.expandButton}
+            onPress={() => setExpanded((value) => !value)}
+          >
+            <Text style={styles.markAllText}>{expanded ? 'Show fewer updates' : `Show all ${items.length} updates`}</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
     ) : null}
   </View>
-);
+  );
+};
 
 export { formatRelativeTime };
 export default memo(NotificationFeedCard);
@@ -159,6 +173,7 @@ const styles = StyleSheet.create({
   badge: { minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.primary },
   badgeText: { color: COLORS.white, fontSize: 11, fontWeight: '800' },
   markAllButton: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 6 },
+  expandButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderTopWidth: 1, borderTopColor: COLORS.border },
   markAllText: { color: COLORS.primary, fontSize: 12, fontWeight: '800' },
   list: { borderTopWidth: 1, borderTopColor: COLORS.border },
   item: { minHeight: 82, flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: COLORS.border, backgroundColor: COLORS.white },

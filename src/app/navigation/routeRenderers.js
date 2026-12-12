@@ -158,6 +158,11 @@ const renderDriverItinerary = (context) => (
 );
 
 const renderChat = (context) => {
+  const chatTourId = resolveTourId(context.screenParams.tourId, context.tourData?.id, context.tourData?.tourCode);
+  // A notification may switch between team and group chat without leaving
+  // Chat. Keep compose text, replies, images and message state in one thread.
+  const threadKey = JSON.stringify([context.appSession?.sessionId, context.canonicalIdentity?.principalId,
+    chatTourId, context.screenParams.internalDriverChat === true]);
   const isDriver = context.screenParams.isDriver
     || (context.bookingData?.id && context.bookingData.id.startsWith('D-'));
   const effectiveBookingData = isDriver
@@ -165,9 +170,10 @@ const renderChat = (context) => {
     : { ...(context.bookingData || {}) };
   return (
     <ChatScreen
+      key={threadKey}
       {...commonScreenProps(context)}
       onBack={() => context.navigateBack(isDriver ? 'DriverHome' : 'TourHome')}
-      tourId={resolveTourId(context.screenParams.tourId, context.tourData?.id, context.tourData?.tourCode)}
+      tourId={chatTourId}
       bookingData={effectiveBookingData}
       tourData={context.tourData || { name: 'Tour Chat' }}
       internalDriverChat={context.screenParams.internalDriverChat === true}
@@ -203,7 +209,7 @@ const renderNotificationPreferences = (context) => {
       onBack={() => context.navigateBack(returnTarget, { from: 'NotificationPreferences' })}
       userId={userId}
       isOnboarding={context.screenParams?.isOnboarding === true}
-      audience={context.screenParams?.audience || (context.isDriverSession ? 'driver' : 'passenger')}
+      audience={context.screenParams?.audience || (context.isDriverSession ? 'driver' : context.bookingData ? 'passenger' : 'marketing')}
       returnTo={returnTarget}
       onComplete={context.handleNotificationOnboardingComplete}
       tourId={context.tourData?.id}

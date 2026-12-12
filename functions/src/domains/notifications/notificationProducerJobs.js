@@ -4,7 +4,7 @@
 
 const { buildPushNavigationData } = require('./pushNavigationData');
 const { buildChatNotificationContent, buildSafetyNotificationContent, resolveTrimmedString } = require('./notificationPolicy');
-const { NOTIFICATION_TYPES } = require('./notificationDeliveryPolicy');
+const { NOTIFICATION_TYPES, getNotificationDeliveryPolicy } = require('./notificationDeliveryPolicy');
 const { createNotificationJobRecord } = require('./notificationJobs');
 const { buildTourNotificationId } = require('./notificationState');
 
@@ -28,7 +28,11 @@ const resolveChatJobShape = ({ tourId, messageId, messageData, isAdmin }) => {
       : null,
   };
 };
-const buildChatNavigation = (tourId, messageId, messageData, shape, nowMs, isAdmin) => buildPushNavigationData({ tourId, screen: 'Chat', messageId, noticeId: shape.noticeId, photoId: shape.isPhoto ? shape.photoId : null, notificationType: shape.notificationType, timestamp: Number(messageData?.timestamp) || nowMs, expiresAtMs: nowMs + (isAdmin ? 24 * 60 * 60 * 1000 : 6 * 60 * 60 * 1000) });
+const buildChatNavigation = (tourId, messageId, shape, nowMs) => buildPushNavigationData({
+  tourId, screen: 'Chat', messageId, noticeId: shape.noticeId, photoId: shape.isPhoto ? shape.photoId : null,
+  notificationType: shape.notificationType, timestamp: nowMs,
+  expiresAtMs: nowMs + getNotificationDeliveryPolicy(shape.notificationType).ttlMs,
+});
 /** @param {any} input */
 const buildChatNotificationJob = ({
   tourId,
@@ -49,7 +53,7 @@ const buildChatNotificationJob = ({
     senderAuthUid: resolveTrimmedString(messageData?.senderUid),
     senderPrincipalId: resolveTrimmedString(messageData?.senderStableId || messageData?.senderId),
     presentation: content,
-    navigation: buildChatNavigation(tourId, messageId, messageData, shape, nowMs, isAdmin),
+    navigation: buildChatNavigation(tourId, messageId, shape, nowMs),
     nowMs,
   });
 };
@@ -72,8 +76,8 @@ const buildInternalChatNotificationJob = ({ tourId, messageId, messageData, tour
       messageId,
       notificationType: NOTIFICATION_TYPES.INTERNAL_DRIVER_CHAT,
       internalDriverChat: true,
-      timestamp: Number(messageData?.timestamp) || nowMs,
-      expiresAtMs: nowMs + (4 * 60 * 60 * 1000),
+      timestamp: nowMs,
+      expiresAtMs: nowMs + getNotificationDeliveryPolicy(NOTIFICATION_TYPES.INTERNAL_DRIVER_CHAT).ttlMs,
     }),
     nowMs,
   });
@@ -95,7 +99,7 @@ const buildItineraryNotificationJob = ({ tourId, sourceId, change, noticeId, now
     noticeId,
     notificationType: NOTIFICATION_TYPES.ITINERARY_CHANGE,
     timestamp: nowMs,
-    expiresAtMs: nowMs + (24 * 60 * 60 * 1000),
+    expiresAtMs: nowMs + getNotificationDeliveryPolicy(NOTIFICATION_TYPES.ITINERARY_CHANGE).ttlMs,
   }),
   nowMs,
 });
@@ -128,7 +132,7 @@ const buildDriverTourPackNotificationJob = ({ departureKey, pack, change, notice
     critical: change.critical,
     requiresAcknowledgement: change.requiresAcknowledgement,
     timestamp: nowMs,
-    expiresAtMs: nowMs + (12 * 60 * 60 * 1000),
+    expiresAtMs: nowMs + getNotificationDeliveryPolicy(NOTIFICATION_TYPES.DRIVER_TOUR_PACK_CHANGE).ttlMs,
   }),
   nowMs,
 });
@@ -153,8 +157,8 @@ const buildSafetyNotificationJob = ({ tourId, eventId, alert, tourName, nowMs = 
       tourId,
       eventId,
       notificationType,
-      timestamp: Number(alert?.receivedAtMs || alert?.timestampMs) || nowMs,
-      expiresAtMs: nowMs + (critical ? 30 * 60 * 1000 : 2 * 60 * 60 * 1000),
+      timestamp: nowMs,
+      expiresAtMs: nowMs + getNotificationDeliveryPolicy(notificationType).ttlMs,
     }),
     nowMs,
   });
@@ -164,7 +168,7 @@ const buildSafetyNotificationJob = ({ tourId, eventId, alert, tourName, nowMs = 
 const buildMarketingNotificationJob = ({ categoryKey, broadcastId, categoryLabel, broadcast, nowMs = Date.now() }) => {
   const expiresAtMs = Number.isSafeInteger(broadcast?.expiresAtMs)
     ? broadcast.expiresAtMs
-    : nowMs + (7 * 24 * 60 * 60 * 1000);
+    : nowMs + getNotificationDeliveryPolicy(NOTIFICATION_TYPES.FUTURE_TOUR_BROADCAST).ttlMs;
   return createNotificationJobRecord({
     notificationType: NOTIFICATION_TYPES.FUTURE_TOUR_BROADCAST,
     sourceType: 'future_tour_category_broadcast',
@@ -180,7 +184,7 @@ const buildMarketingNotificationJob = ({ categoryKey, broadcastId, categoryLabel
       notificationType: NOTIFICATION_TYPES.FUTURE_TOUR_BROADCAST,
       categoryKey,
       broadcastId,
-      timestamp: broadcast.createdAtMs,
+      timestamp: nowMs,
       expiresAtMs,
     }),
     nowMs,

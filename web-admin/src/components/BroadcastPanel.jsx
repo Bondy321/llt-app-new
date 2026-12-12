@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useState, useEffect, useRef } from 'react';
 import { getCurrentAdminUser } from '../shared/runtime/adminRuntime';
 import {
-  createServerTestNotification,
   previewNotificationAudienceFully,
   queueBroadcast,
   requeueNotificationJobFully,
@@ -33,6 +32,7 @@ import {
 } from '../utils/notificationCategories';
 
 import {
+  canConfirmBroadcast,
   EMPTY_BROADCAST_HISTORY,
   IDEAL_MAX_LENGTH,
   MAX_BROADCAST_LENGTH,
@@ -42,6 +42,7 @@ import {
   normalizeBroadcastMessage,
   normalizeTourIdForPath,
 } from '../features/broadcasts/components/broadcastPresentation';
+import ServerNotificationTest from '../features/broadcasts/components/ServerNotificationTest';
 import NotificationAudiencePreview from '../features/broadcasts/components/NotificationAudiencePreview';
 import BroadcastDeliveryHistory from '../features/broadcasts/components/BroadcastDeliveryHistory';
 import BroadcastConfirmationModal from '../features/broadcasts/components/BroadcastConfirmationModal';
@@ -61,14 +62,22 @@ export function BroadcastPanel() {
   const [loadingTours, setLoadingTours] = useState(true);
   const [broadcastHistoryState, setBroadcastHistoryState] = useState({ rootPath: '', items: [] });
   const [historyFilter, setHistoryFilter] = useState('');
-  const [confirmationOpen, setConfirmationOpen] = useState(false);
+  const [confirmation, setConfirmation] = useState(null);
   const [audiencePreview, setAudiencePreview] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState('');
-  const [serverTestLoading, setServerTestLoading] = useState(false);
   const [requeueingJobId, setRequeueingJobId] = useState('');
   const sendInFlightRef = useRef(false);
   const previewGenerationRef = useRef(0);
+
+  const changeTarget = (setTarget, value) => {
+    previewGenerationRef.current += 1;
+    setAudiencePreview(null);
+    setPreviewError('');
+    setPreviewLoading(false);
+    setConfirmation(null);
+    setTarget(value || '');
+  };
 
   useEffect(() => {
     const unsubscribe = subscribeToBroadcastTours({
@@ -77,6 +86,7 @@ export function BroadcastPanel() {
         setLoadingTours(false);
       },
       onError: (error) => {
+        setTours({});
         setLoadingTours(false);
         notifications.show({ title: 'Tours unavailable', message: error?.message || 'Could not load broadcast targets.', color: 'red' });
       },
@@ -120,32 +130,34 @@ export function BroadcastPanel() {
   const selectedTargetLabel = isCategoryMode
     ? selectedCategoryLabel
     : tourId ? `Tour ${tourId}` : '';
-  const hasTarget = isCategoryMode ? Boolean(categoryKey) : Boolean(tourId);
+  const hasTarget = isCategoryMode ? Boolean(categoryKey) : Boolean(selectedTour);
+  const signedIn = Boolean(getCurrentAdminUser()?.uid);
 
   const previewRequest = useMemo(() => {
-    const selectedId = isCategoryMode ? categoryKey.trim() : normalizeTourIdForPath(tourId);
+    const selectedId = isCategoryMode ? categoryKey?.trim() : normalizeTourIdForPath(tourId);
     if (!selectedId || !isValidFirebaseKeySegment(selectedId)) return null;
     return isCategoryMode ? { categoryKey: selectedId } : { tourId: selectedId };
   }, [categoryKey, isCategoryMode, tourId]);
   const previewTargetKey = buildPreviewTargetKey(previewRequest);
 
-  const storeAudiencePreview = useCallback((result, targetKey, generation) => {
+  const storeAudiencePreview = useCallback((result, targetKey, generation, owner) => {
     if (previewGenerationRef.current !== generation) return false;
-    setAudiencePreview(result?.preview ? { ...result.preview, targetKey } : null);
+    setAudiencePreview(result?.preview ? { ...result.preview, targetKey, owner } : null);
     return true;
   }, []);
 
-  const refreshAudiencePreview = async () => {
+  const refreshAudiencePreview = useCallback(async () => {
     if (!previewRequest) return;
     const generation = previewGenerationRef.current + 1;
     previewGenerationRef.current = generation;
     const targetKey = previewTargetKey;
+    const owner = getCurrentAdminUser()?.uid;
     setPreviewLoading(true);
     setAudiencePreview(null);
     setPreviewError('');
     try {
       await previewNotificationAudienceFully(previewRequest, {
-        onProgress: (result) => storeAudiencePreview(result, targetKey, generation),
+        onProgress: (result) => storeAudiencePreview(result, targetKey, generation, owner),
         shouldContinue: () => previewGenerationRef.current === generation,
       });
     } catch (error) {
@@ -155,40 +167,29 @@ export function BroadcastPanel() {
     } finally {
       if (previewGenerationRef.current === generation) setPreviewLoading(false);
     }
-  };
+  }, [previewRequest, previewTargetKey, storeAudiencePreview]);
 
   useEffect(() => {
-    const generation = previewGenerationRef.current + 1;
-    previewGenerationRef.current = generation;
-    const request = previewRequest;
-    const targetKey = previewTargetKey;
-    const timer = setTimeout(() => {
-      if (previewGenerationRef.current !== generation) return;
-      setAudiencePreview(null);
-      setPreviewError('');
-      if (!request) {
-        setPreviewLoading(false);
-        return;
-      }
-      setPreviewLoading(true);
-      previewNotificationAudienceFully(request, {
-        onProgress: (result) => storeAudiencePreview(result, targetKey, generation),
-        shouldContinue: () => previewGenerationRef.current === generation,
-      })
-      .catch((error) => {
-        if (previewGenerationRef.current === generation) {
-          setPreviewError(error.message || 'Could not calculate the current eligible audience.');
-        }
-      })
-      .finally(() => {
-        if (previewGenerationRef.current === generation) setPreviewLoading(false);
-      });
-    }, request ? 300 : 0);
+    const timer = setTimeout(refreshAudiencePreview, 300);
     return () => {
       clearTimeout(timer);
-      if (previewGenerationRef.current === generation) previewGenerationRef.current += 1;
+      previewGenerationRef.current += 1;
     };
-  }, [previewRequest, previewTargetKey, storeAudiencePreview]); // Refresh and invalidate older responses after every target change.
+  }, [refreshAudiencePreview]);
+
+  const currentPreview = audiencePreview?.targetKey === previewTargetKey ? audiencePreview : null;
+  const previewReady = canConfirmBroadcast({
+    preview: currentPreview, targetKey: previewTargetKey, loading: previewLoading, error: previewError,
+  });
+  useEffect(() => {
+    if (!currentPreview?.complete) return undefined;
+    const timer = setTimeout(() => {
+      setConfirmation(null);
+      setAudiencePreview(null);
+      setPreviewError('Audience check expired. Refresh before sending.');
+    }, Math.max(0, currentPreview.expiresAtMs - Date.now()));
+    return () => clearTimeout(timer);
+  }, [currentPreview]);
 
   const quality = getMessageTone(message);
   const QualityIcon = quality.icon === 'check'
@@ -225,7 +226,7 @@ export function BroadcastPanel() {
     e?.preventDefault?.();
 
     const normalizedTourId = normalizeTourIdForPath(tourId);
-    const normalizedCategoryKey = typeof categoryKey === 'string' ? categoryKey.trim() : '';
+    const normalizedCategoryKey = categoryKey?.trim() || '';
     const targetId = isCategoryMode ? normalizedCategoryKey : normalizedTourId;
     const targetLabel = isCategoryMode
       ? getTourNotificationCategoryLabel(normalizedCategoryKey)
@@ -272,15 +273,26 @@ export function BroadcastPanel() {
       return;
     }
 
+    const adminUid = getCurrentAdminUser()?.uid;
+    const targetExists = isCategoryMode || Boolean(selectedTour);
+    if (!targetExists || currentPreview?.owner !== adminUid || !canConfirmBroadcast({
+      preview: currentPreview, targetKey: previewTargetKey, loading: previewLoading, error: previewError,
+    })) {
+      setConfirmation(null);
+      notifications.show({ title: 'Audience check required', message: 'Select a current target and refresh the audience check before sending.', color: 'yellow' });
+      return;
+    }
     if (!confirmed) {
-      if (!audiencePreview || audiencePreview.targetKey !== previewTargetKey || previewLoading) {
-        notifications.show({ title: 'Audience check required', message: 'Wait for the current server audience check before confirming this broadcast.', color: 'yellow' });
-        return;
-      }
-      setConfirmationOpen(true);
+      setConfirmation({ previewId: currentPreview.previewId, targetKey: previewTargetKey, message: message.trim(), adminUid });
       return;
     }
 
+    if (confirmation?.previewId !== currentPreview.previewId || confirmation.targetKey !== previewTargetKey
+      || confirmation.message !== message.trim() || confirmation.adminUid !== adminUid) {
+      setConfirmation(null);
+      notifications.show({ title: 'Broadcast changed', message: 'Review the current message and audience again.', color: 'yellow' });
+      return;
+    }
     if (sendInFlightRef.current) return;
     sendInFlightRef.current = true;
 
@@ -292,10 +304,8 @@ export function BroadcastPanel() {
         : `broadcasts/${targetId}`;
       const broadcastPayload = {
         message: message.trim(),
-        createdAtMs: Date.now(),
         source: 'web_admin',
         deliveryStatus: 'queued',
-        deliveryUpdatedAtMs: Date.now(),
       };
 
       if (isCategoryMode) {
@@ -321,19 +331,7 @@ export function BroadcastPanel() {
     } finally {
       sendInFlightRef.current = false;
       setLoading(false);
-      setConfirmationOpen(false);
-    }
-  };
-
-  const handleServerTest = async () => {
-    setServerTestLoading(true);
-    try {
-      const result = await createServerTestNotification(`web-admin-${Date.now()}`);
-      notifications.show({ title: 'Server test queued', message: `Job ${result.jobId} is running through the Expo ticket and receipt pipeline for this administrator device only.`, color: 'blue' });
-    } catch (error) {
-      notifications.show({ title: 'Server test unavailable', message: error.message, color: 'red' });
-    } finally {
-      setServerTestLoading(false);
+      setConfirmation(null);
     }
   };
 
@@ -356,9 +354,7 @@ export function BroadcastPanel() {
           <Title order={2}>Broadcast System</Title>
           <Text c="dimmed" size="sm">Server-authoritative audience checks, durable delivery jobs and receipt reporting</Text>
         </div>
-        <Button variant="light" leftSection={<IconSend size={16} />} loading={serverTestLoading} onClick={handleServerTest} disabled={!getCurrentAdminUser()?.uid}>
-          Test my current device
-        </Button>
+        <ServerNotificationTest enabled={signedIn} />
       </Group>
 
       <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="lg" mb="xl">
@@ -416,7 +412,7 @@ export function BroadcastPanel() {
                 <SegmentedControl
                   fullWidth
                   value={targetMode}
-                  onChange={setTargetMode}
+                  onChange={(value) => changeTarget(setTargetMode, value)}
                   data={[
                     { value: 'tour', label: 'Specific tour' },
                     { value: 'category', label: 'Tour type' },
@@ -430,7 +426,7 @@ export function BroadcastPanel() {
                   placeholder="Select a tour type"
                   data={TOUR_NOTIFICATION_CATEGORY_OPTIONS}
                   value={categoryKey}
-                  onChange={setCategoryKey}
+                  onChange={(value) => changeTarget(setCategoryKey, value)}
                   searchable
                   limit={50}
                   clearable
@@ -443,7 +439,7 @@ export function BroadcastPanel() {
                   placeholder="Select a tour"
                   data={tourOptions}
                   value={tourId}
-                  onChange={setTourId}
+                  onChange={(value) => changeTarget(setTourId, value)}
                   searchable
                   limit={50}
                   clearable
@@ -479,7 +475,7 @@ export function BroadcastPanel() {
               ) : null}
 
               {previewRequest ? (
-                <NotificationAudiencePreview preview={audiencePreview} loading={previewLoading} error={previewError} onRefresh={refreshAudiencePreview} />
+                <NotificationAudiencePreview preview={currentPreview} loading={previewLoading} error={previewError} onRefresh={refreshAudiencePreview} />
               ) : null}
 
               <Select
@@ -540,7 +536,7 @@ export function BroadcastPanel() {
                 size="lg"
                 color={isCategoryMode ? 'blue' : 'orange'}
                 leftSection={<IconSend size={18} />}
-                disabled={!hasTarget || !message.trim() || loading || previewLoading || !audiencePreview || !getCurrentAdminUser()?.uid}
+                disabled={!hasTarget || !message.trim() || loading || !previewReady || !signedIn}
               >
                 {isCategoryMode ? 'Send Tour Type Broadcast' : 'Send Broadcast'}
               </Button>
@@ -586,7 +582,7 @@ export function BroadcastPanel() {
         </Stack>
       </SimpleGrid>
 
-      <BroadcastConfirmationModal opened={confirmationOpen} onClose={() => !loading && setConfirmationOpen(false)} loading={loading} categoryMode={isCategoryMode} targetLabel={selectedTargetLabel} message={message.trim()} preview={audiencePreview} onConfirm={() => handleSend(null, true)} />
+      <BroadcastConfirmationModal opened={Boolean(confirmation)} onClose={() => !loading && setConfirmation(null)} loading={loading} categoryMode={isCategoryMode} targetLabel={selectedTargetLabel} message={message.trim()} preview={currentPreview} onConfirm={() => handleSend(null, true)} />
     </Box>
   );
 }

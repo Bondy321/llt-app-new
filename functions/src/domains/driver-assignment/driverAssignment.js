@@ -350,6 +350,8 @@ const buildDriverAssignmentReconciliationUpdates = ({
       updates[`${devicePath}/operationalSessionRevision`] = normalizedTourId && exactOperationalBinding
         ? nextRevision
         : null;
+      updates[`${devicePath}/marketingConsentRevision`] = device.marketingConsentRevision
+        ?? device.registrationRevision ?? null;
       updates[`${devicePath}/registrationRevision`] = readAssignmentRevision(device.registrationRevision) + 1;
       updates[`${devicePath}/lastMutationAction`] = 'assignment_reconcile';
       updates[`${devicePath}/lastMutationSessionId`] = session.sessionId;

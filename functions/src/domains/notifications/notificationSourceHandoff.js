@@ -14,4 +14,12 @@ const runNotificationSourceHandoff = async ({ persistSource, enqueue, publishSta
   return result;
 };
 
-module.exports = { runNotificationSourceHandoff };
+// CloudEvent time belongs to the original RTDB write. Redelivery must not
+// grant another full TTL or move an older update to the front of the inbox.
+const sourceTimeMs = (event, fallbackMs, nowMs = Date.now()) => {
+  const timestamp = Date.parse(event?.time || '');
+  const fallback = Number.isSafeInteger(fallbackMs) && fallbackMs > 0 ? fallbackMs : nowMs;
+  return Math.min(nowMs, Number.isFinite(timestamp) && timestamp > 0 ? timestamp : fallback);
+};
+
+module.exports = { runNotificationSourceHandoff, sourceTimeMs };

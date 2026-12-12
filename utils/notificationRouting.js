@@ -96,6 +96,11 @@ const resolveNotificationRoute = (value, context = {}) => {
   if (!SUPPORTED_NOTIFICATION_SCREENS.has(screen)) {
     return rejectedRoute('UNSUPPORTED_SCREEN');
   }
+  if (context.responseReady === false || context.authContextSettled === false) {
+    return isSafeNotificationNavigationPayload(data)
+      ? rejectedRoute('NAVIGATION_NOT_READY', true)
+      : rejectedRoute('INVALID_PAYLOAD');
+  }
   if (TOUR_SCOPED_NOTIFICATION_SCREENS.has(screen)) {
     if (!notificationTourId) {
       return rejectedRoute('MISSING_TOUR');
@@ -107,7 +112,7 @@ const resolveNotificationRoute = (value, context = {}) => {
         return rejectedRoute('NO_AUTH', context.authContextSettled === false);
       }
     } else {
-      if (!activeTourId) {
+      if (!activeTourId || context.appSession?.expiresAtMs <= nowMs) {
         return rejectedRoute('NO_ACTIVE_TOUR', context.sessionContextSettled === false);
       }
       if (notificationTourId !== activeTourId) {
@@ -115,7 +120,11 @@ const resolveNotificationRoute = (value, context = {}) => {
       }
     }
   }
-  if (screen === 'DriverTourPack' && context.isDriver !== true) {
+  const internalChat = screen === 'Chat' && data.internalDriverChat === true;
+  if (data.notificationType === 'internal_driver_chat' && !internalChat) {
+    return rejectedRoute('INVALID_PAYLOAD');
+  }
+  if ((screen === 'DriverTourPack' || internalChat) && context.isDriver !== true) {
     return rejectedRoute('DRIVER_ONLY', context.roleContextSettled === false);
   }
   const marketingCategoryKey = (screen === 'NotificationPreferences' || screen === 'MarketingNotificationDetail')
@@ -139,6 +148,13 @@ const resolveNotificationRoute = (value, context = {}) => {
   }
   if (!isSafeNotificationNavigationPayload(data)) {
     return rejectedRoute('INVALID_PAYLOAD');
+  }
+  if (context.sessionContextSettled === false) {
+    return rejectedRoute('NAVIGATION_NOT_READY', true);
+  }
+  if (screen === 'DriverTourPack' && context.driverTourPackFeature) {
+    if (context.driverTourPackFeature.loading) return rejectedRoute('DRIVER_PACK_LOADING', true);
+    if (!context.driverTourPackFeature.enabled) return rejectedRoute('DRIVER_PACK_DISABLED');
   }
 
   const params = {
@@ -167,7 +183,7 @@ const resolveNotificationRoute = (value, context = {}) => {
     params.requiresAcknowledgement = data.requiresAcknowledgement === true;
   }
   if (screen === 'NotificationPreferences') {
-    params.returnTo = context.isDriver ? 'DriverHome' : 'TourHome';
+    params.returnTo = context.isDriver ? 'DriverHome' : context.hasAppSession === false ? 'Login' : 'TourHome';
     params.categoryKey = marketingCategoryKey;
     params.broadcastId = readOptionalString(data.broadcastId);
   }

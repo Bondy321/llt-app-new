@@ -1,5 +1,6 @@
 import { ActionIcon, Alert, Badge, Box, Button, Card, Center, Divider, Flex, Group, Loader, Paper, Progress, ScrollArea, Select, SimpleGrid, Stack, Table, Text, ThemeIcon, Title, Tooltip } from '@mantine/core';
 import { IconActivity, IconAlertTriangle, IconBolt, IconBug, IconCalendar, IconCheck, IconChecklist, IconCircleCheck, IconDeviceMobile, IconExternalLink, IconInfoCircle, IconMap, IconMessageCircle, IconRefresh, IconRoute, IconShieldCheck, IconSpeakerphone, IconUsers } from '@tabler/icons-react';
+import { deliveryStatusMeta } from '../../../utils/notificationDeliveryStatus';
 import { HEALTH_STATE } from '../../../services/healthService';
 import { SAFETY_STATUS, SAFETY_STATUS_OPTIONS } from '../../../services/dashboardService';
 import { OPS_ALERT_SEVERITY_OPTIONS, OPS_ALERT_STATUS, OPS_ALERT_STATUS_OPTIONS, formatAffectedDevice, formatAffectedSession } from '../../../services/opsAlertService';
@@ -399,6 +400,9 @@ export default function DashboardView(props) {
                         {alert.isSOS ? <Badge color="red" variant="filled">SOS</Badge> : null}
                       </Group>
                       <Text size="sm" fw={700} lineClamp={2}>{alert.message}</Text>
+                      {alert.requiresAttention && alert.pushWarning ? (
+                        <Text c="red" size="sm" fw={600}>{alert.pushWarning} Confirm contact directly.</Text>
+                      ) : null}
                       <Text size="xs" c="dimmed">
                         {alert.tourId ? `Tour ${alert.tourId}` : 'No tour attached'} - {alert.role || 'role unknown'} - {formatDateTimeForDisplay(alert.timestampMs, 'time unknown')}
                       </Text>
@@ -464,8 +468,8 @@ export default function DashboardView(props) {
                       <Group gap="xs">
                         <Badge size="sm" color="orange" variant="light">{broadcast.tourId}</Badge>
                         <Text size="xs" c="dimmed">{broadcast.source}</Text>
-                        <Badge size="xs" color={broadcast.deliveryStatus === 'delivered' ? 'green' : broadcast.deliveryStatus === 'failed' ? 'red' : 'blue'} variant="light">
-                          {broadcast.deliveryStatus.replaceAll('_', ' ')}
+                        <Badge size="xs" color={deliveryStatusMeta(broadcast.deliveryStatus).color} variant="light">
+                          {deliveryStatusMeta(broadcast.deliveryStatus).label}
                         </Badge>
                       </Group>
                       <Text size="sm" mt={4} lineClamp={2}>{broadcast.message}</Text>

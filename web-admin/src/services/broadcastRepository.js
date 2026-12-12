@@ -1,4 +1,4 @@
-import { limitToLast, onValue, orderByChild, push, query, ref, set } from 'firebase/database';
+import { limitToLast, onValue, orderByChild, push, query, ref, serverTimestamp, set } from 'firebase/database';
 import { auth, db } from '../firebase';
 import { adminHttpRequest } from './adminHttpRequest';
 
@@ -42,7 +42,7 @@ export const queueBroadcast = async ({ rootPath, payload }) => {
     throw error;
   }
   const newBroadcastRef = push(ref(db, rootPath));
-  await set(newBroadcastRef, { ...payload, createdByUid: authUid });
+  await set(newBroadcastRef, { ...payload, createdAtMs: serverTimestamp(), deliveryUpdatedAtMs: serverTimestamp(), createdByUid: authUid });
   return newBroadcastRef.key;
 };
 

@@ -197,7 +197,12 @@ const normalizeSafetySeverity = (value) => {
   return SAFETY_SEVERITY_WEIGHT[severity] ? severity : 'medium';
 };
 
+const SAFETY_PUSH_WARNINGS = new Set([
+  'no_recipients', 'ticket_rejected', 'provider_rejected', 'submission_unknown', 'partial', 'expired',
+]);
+
 const buildSafetyAttentionProjection = ({ eventId, tourId, alert = {} } = {}) => {
+  if (!alert || typeof alert !== 'object') return null;
   const status = normalizeSafetyStatus(alert.status);
   if (!eventId || !tourId || !SAFETY_ATTENTION_STATUSES.has(status)) return null;
   const severity = normalizeSafetySeverity(alert.severity);
@@ -213,6 +218,8 @@ const buildSafetyAttentionProjection = ({ eventId, tourId, alert = {} } = {}) =>
     category: Object.hasOwn(SAFETY_CATEGORY_LABELS, categoryKey) ? categoryKey : 'safety',
     severity,
     status,
+    ...(SAFETY_PUSH_WARNINGS.has(alert.notificationDeliveryStatus)
+      ? { notificationDeliveryStatus: alert.notificationDeliveryStatus } : {}),
     safeSummary: alert.isSOS ? 'SOS safety event' : categoryLabel,
     role: SAFETY_ROLES.has(role) ? role : null,
     isSOS: Boolean(alert.isSOS),

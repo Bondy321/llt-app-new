@@ -36,6 +36,9 @@ const buildNotificationService = ({
   authUid = null,
   lastNotificationResponse = null,
   existingUserData = null,
+  existingDevice = null,
+  deviceResponse = { success: true },
+  profileWriteError = null,
   profileFetchError = null,
 } = {}) => {
   const updates = [];
@@ -48,13 +51,14 @@ const buildNotificationService = ({
   let permissionStatus = permission;
   let permissionChecks = 0;
   let responseHandler = null;
+  let foregroundHandler = null;
   let responseListenerRemoved = false;
   let currentLastNotificationResponse = lastNotificationResponse;
   let clearedNotificationResponses = 0;
   process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID = 'demo-notification-project';
   global.fetch = async (url, options) => {
     deviceRequests.push({ url, headers: options.headers, body: JSON.parse(options.body) });
-    return { ok: true, status: 200, json: async () => ({ success: true }) };
+    return { ok: true, status: 200, json: async () => deviceResponse };
   };
 
   Module._load = function mocked(request, parent, isMain) {
@@ -69,7 +73,7 @@ const buildNotificationService = ({
           PROVISIONAL: 3,
           EPHEMERAL: 4,
         },
-        setNotificationHandler: () => {},
+        setNotificationHandler: ({ handleNotification }) => { foregroundHandler = handleNotification; },
         setNotificationChannelAsync: async () => {},
         getPermissionsAsync: async () => { permissionChecks += 1; return { status: permissionStatus }; },
         requestPermissionsAsync: async () => { permissionChecks += 1; return { status: permissionStatus }; },
@@ -116,6 +120,7 @@ const buildNotificationService = ({
             return {
               once: async () => {
                 if (profileFetchError) throw profileFetchError;
+                if (path.startsWith('notification_devices/')) return { val: () => existingDevice };
                 return ({
                 val: () => existingUserData || ({
                   preferences: {
@@ -127,6 +132,7 @@ const buildNotificationService = ({
               });
               },
               update: async (payload) => {
+                if (profileWriteError) throw profileWriteError;
                 updates.push(payload);
               },
             };
@@ -147,6 +153,7 @@ const buildNotificationService = ({
     deviceRequests,
     setPermission: (next) => { permissionStatus = next; },
     emitNotificationResponse: (response) => responseHandler?.(response),
+    present: (data) => foregroundHandler({ request: { content: { data } } }),
     wasResponseListenerRemoved: () => responseListenerRemoved,
     getClearedNotificationResponses: () => clearedNotificationResponses,
     setLastNotificationResponse: (response) => { currentLastNotificationResponse = response; },
@@ -214,6 +221,58 @@ test('saveUserPreferences persists canonical preference schema and token metadat
   });
 });
 
+test('signed-in settings use canonical marketing consent and send the exact session binding', async () => {
+  const { service, deviceRequests } = buildNotificationService({ authUid: 'phone',
+    existingDevice: { marketingPreferences: { day_trips: true, mystery_breaks: false } },
+  });
+  const saved = await service.getUserPreferences('phone', { throwOnError: true, canonicalMarketing: true });
+  assert.equal(saved.marketing.day_trips, true);
+  assert.equal(saved.marketing.mystery_breaks, false);
+  assert.equal(saved.ops.group_photos, true);
+  const appSession = { authUid: 'phone', sessionId: 'session', sessionRevision: 3, tourId: 'tour' };
+  const result = await service.saveUserPreferences('phone', { marketing: { day_trips: false } },
+    { appSession, expectedAuthUid: 'phone', initialMarketing: saved.marketing });
+  assert.equal(result.success, true);
+  const { body } = deviceRequests[0];
+  assert.equal(body.appSessionId, appSession.sessionId);
+  assert.equal(body.appSessionRevision, appSession.sessionRevision);
+  assert.equal(body.tourId, appSession.tourId);
+  assert.equal(body.operationalEligible, true);
+  assert.equal(body.marketingPreferences.day_trips, false);
+  assert.equal(body.marketingPreferences.mystery_breaks, false);
+});
+
+test('a stale save cannot update a replacement phone or claim the profile was saved', async () => {
+  const { service, updates, deviceRequests } = buildNotificationService({
+    authUid: 'phone', deviceResponse: { success: true, ignored: true, reason: 'STALE_APP_SESSION' },
+  });
+  const prefs = { marketing: { day_trips: true } };
+  assert.equal((await service.saveUserPreferences('old', prefs, { expectedAuthUid: 'old' })).success, false);
+  assert.equal(deviceRequests.length, 0);
+  const result = await service.saveUserPreferences('phone', prefs, { expectedAuthUid: 'phone' });
+  assert.equal(result.success, false);
+  assert.equal(result.deviceSaved, false);
+  assert.equal(deviceRequests.length, 1);
+  assert.equal(updates.some(entry => entry.preferences), false);
+});
+
+test('a temporary Expo outage still saves opt-out without deleting a previously working token', async () => {
+  const { service, updates, deviceRequests } = buildNotificationService({ authUid: 'phone', token: null });
+  const result = await service.saveUserPreferences('phone', { marketing: { day_trips: false } });
+  assert.equal(result.success, true);
+  assert.equal(result.registrationPending, true);
+  assert.equal(Object.hasOwn(deviceRequests[0].body, 'pushToken'), false);
+  assert.equal(deviceRequests[0].body.marketingPreferences.day_trips, false);
+  assert.equal(Object.hasOwn(updates.at(-1), 'pushToken'), false);
+});
+
+test('a partial save reports the confirmed device mutation and unconfirmed tour settings', async () => {
+  const { service } = buildNotificationService({ authUid: 'phone', profileWriteError: new Error('offline') });
+  const result = await service.saveUserPreferences('phone', { marketing: { day_trips: false } });
+  assert.equal(result.success, false);
+  assert.equal(result.deviceSaved, true);
+});
+
 test('saveUserPreferences handles denied permission path without throwing and marks token unavailable', async () => {
   const { service, updates, setPermission, deviceRequests } = buildNotificationService({ permission: 'denied', authUid: 'user-2' });
   setPermission('denied');
@@ -239,7 +298,9 @@ test('saveUserPreferences handles denied permission path without throwing and ma
   assert.equal(updates[0].pushPermissionState, 'denied');
   assert.equal(updates[0].preferences.ops.group_chat, true);
   assert.equal(updates[0].preferences.ops.itinerary_changes, true);
-  assert.equal(updates[0].preferences.marketing.mystery_breaks, true);
+  assert.equal(updates[0].preferences.marketing.mystery_breaks, false,
+    'a stale profile must not restore absent device consent');
+  assert.equal(Object.hasOwn(deviceRequests[0].body, 'marketingPreferences'), false);
 });
 
 test('saveUserPreferences reuses a resolved onboarding permission without probing twice', async () => {
@@ -694,6 +755,79 @@ test('expired and malformed responses are definitively rejected and cleared', as
   assert.equal(harness.getClearedNotificationResponses(), 2);
   assert.equal(storage.values.has('@LLT:pending-notification-response:v1'), false);
   unsubscribe();
+});
+
+test('foreground presentation follows current tour, role and expiry without blocking global alerts', async () => {
+  const harness = buildNotificationService();
+  const context = { hasAuth: true, activeTourId: 'TOUR_1', isDriver: true };
+  const stop = harness.service.subscribeToNotificationResponses({
+    getContext: () => context, storage: memoryStorage(), onNavigate: () => assert.fail('unexpected navigation'),
+  });
+  const data = { screen: 'Chat', tourId: 'TOUR_1', messageId: 'msg-1' };
+  const internal = { ...data, internalDriverChat: true };
+  assert.equal((await harness.present(internal)).shouldShowBanner, true);
+  context.isDriver = false;
+  assert.equal((await harness.present(internal)).shouldPlaySound, false);
+  assert.equal((await harness.present(data)).shouldShowBanner, true);
+  assert.equal((await harness.present({ ...data, expiresAtMs: 1000 })).shouldShowList, false);
+  context.activeTourId = 'OTHER';
+  assert.equal((await harness.present(data)).shouldShowBanner, false);
+  assert.equal((await harness.present({ screen: 'NotificationPreferences', notificationType: 'local_test' })).shouldShowBanner, true);
+  context.responseReady = false;
+  assert.equal((await harness.present({ screen: 'SafetyAlertDetail', tourId: 'TOUR_1',
+    notificationType: 'critical_safety_alert', eventId: 'urgent' })).shouldPlaySound, true);
+  stop();
+  assert.equal((await harness.present(data)).shouldShowBanner, false);
+});
+
+test('a retry racing a slow pending write consumes the tap once, including on storage failure', async () => {
+  const harness = buildNotificationService();
+  const context = { responseReady: false, hasAuth: true };
+  const storage = memoryStorage();
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const write = storage.setItem;
+  storage.setItem = async (key, value) => {
+    if (!key.includes('pending-notification')) return write(key, value);
+    entered.resolve();
+    await release.promise;
+    throw new Error('storage unavailable');
+  };
+  const routes = [];
+  const stop = harness.service.subscribeToNotificationResponses({
+    getContext: () => context, storage, onNavigate: (route) => routes.push(route),
+  });
+  const response = { data: { screen: 'MarketingNotificationDetail', categoryKey: 'day_trips', broadcastId: 'b1' } };
+  const tap = harness.emitNotificationResponse(response);
+  await entered.promise;
+  assert.equal(routes.length, 0);
+  context.responseReady = true;
+  const retry = stop.retryPending();
+  release.resolve();
+  await Promise.all([tap, retry]);
+  await harness.emitNotificationResponse(response);
+  assert.deepEqual(routes.map((route) => route.params.broadcastId), ['b1']);
+  stop();
+});
+
+test('a new launch tap supersedes an older deferred destination even on a later retry', async () => {
+  const storage = memoryStorage();
+  const old = buildNotificationService();
+  const first = old.service.subscribeToNotificationResponses({
+    storage, getContext: () => ({ responseReady: false }), onNavigate: () => assert.fail('unexpected navigation'),
+  });
+  await old.emitNotificationResponse({ data: { screen: 'Itinerary', tourId: 'TOUR_1' } });
+  first();
+  const harness = buildNotificationService({ lastNotificationResponse: {
+    data: { screen: 'Chat', tourId: 'TOUR_1', messageId: 'latest' },
+  } });
+  const routes = [];
+  const stop = harness.service.subscribeToNotificationResponses({
+    storage, getContext: () => ({ activeTourId: 'TOUR_1' }), onNavigate: (route) => routes.push(route.screen),
+  });
+  await stop.retryPending();
+  assert.deepEqual(routes, ['Chat']);
+  stop();
 });
 
 test('process-restart deduplication clears a lingering handled native response', async () => {

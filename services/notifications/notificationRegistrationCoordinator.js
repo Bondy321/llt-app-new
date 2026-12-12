@@ -10,6 +10,13 @@ import { allocateNotificationRegistrationRevision } from './notificationRegistra
 const RETRY_KEY_PREFIX = '@LLT:notification-registration-retry:v2:';
 const RETRY_BASE_MS = 30_000;
 const RETRY_MAX_MS = 15 * 60_000;
+const readRetry = (raw) => {
+  try {
+    const retry = JSON.parse(raw || '{}');
+    if (Number.isSafeInteger(retry?.attempt) && retry.attempt > 0 && Number.isSafeInteger(retry.availableAtMs)) return retry;
+  } catch { /* A corrupt checkpoint must not break registration. */ }
+  return { attempt: 0, availableAtMs: 0 };
+};
 
 export const createNotificationRegistrationCoordinator = ({
   storage = AsyncStorage,
@@ -63,14 +70,15 @@ export const createNotificationRegistrationCoordinator = ({
     const snapshot = state;
     const callGeneration = generation;
     if (!snapshot?.authUid || !snapshot?.isConnected) return { skipped: true, reason: 'not_ready' };
-    const permission = await permissionState();
-    if (callGeneration !== generation || snapshot !== state) return { skipped: true, reason: 'stale' };
-    const permissionData = permission?.data || { state: 'unavailable', granted: false, canAskAgain: false };
-    const pushToken = permissionData.granted
-      ? await registerForPushNotificationsAsync(1, { permissionGranted: true, requestIfNeeded: false })
-      : null;
-    if (callGeneration !== generation || snapshot !== state) return { skipped: true, reason: 'stale' };
     try {
+      const permission = await permissionState();
+      if (callGeneration !== generation || snapshot !== state) return { skipped: true, reason: 'stale' };
+      if (!permission?.success || !permission.data?.state) throw new Error('Notification permission lookup failed');
+      const permissionData = permission.data;
+      const pushToken = permissionData.granted
+        ? await registerForPushNotificationsAsync(1, { permissionGranted: true, requestIfNeeded: false })
+        : null;
+      if (callGeneration !== generation || snapshot !== state) return { skipped: true, reason: 'stale' };
       if (permissionData.granted && !pushToken) {
         const tokenError = new Error('Expo push token is temporarily unavailable');
         tokenError.code = 'TOKEN_FETCH_FAILED';
@@ -87,7 +95,6 @@ export const createNotificationRegistrationCoordinator = ({
         pushToken,
         permissionState: permissionData.state,
         permissionCanAskAgain: permissionData.canAskAgain === true,
-        ...(snapshot.marketingPreferences ? { marketingPreferences: snapshot.marketingPreferences } : {}),
         operationalEligible,
         tourId: snapshot.tourId || null,
         ...(signedIn ? {
@@ -98,16 +105,23 @@ export const createNotificationRegistrationCoordinator = ({
         appVersion: Constants.expoConfig?.version || null,
         appBuild: Constants.expoConfig?.ios?.buildNumber || Constants.expoConfig?.android?.versionCode?.toString() || null,
         platform: Platform.OS,
-      });
+      }, { expectedAuthUid: snapshot.authUid });
       if (!active || callGeneration !== generation || snapshot !== state) return { skipped: true, reason: 'stale' };
+      if (operationalEligible && pushToken && result?.device?.operationalEligible === false) {
+        throw new Error('Tour notification registration is pending');
+      }
       await clearRetry(snapshot, callGeneration);
       return result;
     } catch (error) {
       if (!active || callGeneration !== generation || snapshot !== state) return { skipped: true, reason: 'stale' };
       // Permission decisions are not re-prompted, but publishing a disabled
       // state is still durable and must retry after transport/service failure.
-      const retry = JSON.parse(await storage.getItem(retryKey(snapshot)).catch(() => null) || '{}');
-      await scheduleRetry(snapshot, callGeneration, Number(retry.attempt || 0) + 1);
+      if (['DEVICE_DELETED', 'DEVICE_REVOKED', 'IDENTITY_CHANGED'].includes(error?.code)) {
+        await clearRetry(snapshot, callGeneration);
+        return { success: false, reason: error.code };
+      }
+      const retry = readRetry(await storage.getItem(retryKey(snapshot)).catch(() => null));
+      await scheduleRetry(snapshot, callGeneration, retry.attempt + 1);
       logger.warn('NotificationCoordinator', 'Notification registration reconciliation deferred', {
         reason, error: error?.message || String(error),
       });
@@ -119,7 +133,7 @@ export const createNotificationRegistrationCoordinator = ({
     if (inFlight) {
       if (state !== inFlightState
         || generation !== inFlightGeneration
-        || reason === 'native_token_rotation') {
+        || reason === 'native_token_rotation' || reason === 'foreground') {
         pendingReason = reason;
       }
       return inFlight;
@@ -172,10 +186,10 @@ export const createNotificationRegistrationCoordinator = ({
     const initialGeneration = generation;
     const initialState = state;
     storage.getItem(retryKey(initialState)).then((raw) => {
-      const retry = JSON.parse(raw || '{}');
+      const retry = readRetry(raw);
       if (!active || initialGeneration !== generation || initialState !== state || !retry.availableAtMs) return;
       if (retry.availableAtMs <= now()) reconcileCurrent('restored_retry');
-      else retryTimer = setTimeout(() => reconcileCurrent('restored_retry'), retry.availableAtMs - now());
+      else retryTimer = setTimeout(() => reconcileCurrent('restored_retry'), Math.min(RETRY_MAX_MS, retry.availableAtMs - now()));
     }).catch(() => undefined);
     return reconcileCurrent('start');
   };

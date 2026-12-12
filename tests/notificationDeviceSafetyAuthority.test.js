@@ -70,7 +70,7 @@ const memoryDb = (initial = {}) => {
         set: async (value) => setAt(data, path, value),
         remove: async () => setAt(data, path, null),
         transaction: async (updater) => {
-          const current = clone(getAt(data, path));
+          const current = clone(getAt(data, path)) ?? null;
           const next = updater(current);
           if (next === undefined) return { committed: false, snapshot: snapshot(current) };
           setAt(data, path, next);
@@ -192,6 +192,21 @@ test('old-session reconcile and logout cannot mutate a replacement session devic
   assert.equal(db.data.notification_devices[session.authUid].registrationRevision, 5);
 });
 
+test('a late same-session preference or reconcile cannot erase the current assignment binding', async () => {
+  const db = memoryDb({
+    app_sessions: { [session.authUid]: session },
+    notification_devices: { [session.authUid]: device() },
+  });
+  const before = clone(db.data.notification_devices);
+  for (const action of ['reconcile', 'preferences']) {
+    const result = await updateNotificationDevice({ db, authUid: session.authUid, nowMs, clock: () => nowMs,
+      input: { action, appSessionId: session.sessionId, appSessionRevision: session.sessionRevision - 1,
+        tourId: 'PREVIOUS_TOUR', operationalEligible: true, permissionState: 'granted', pushToken: token } });
+    assert.equal(result.body.reason, 'STALE_APP_SESSION');
+    assert.deepEqual(db.data.notification_devices, before);
+  }
+});
+
 test('normal cleanup preserves consented marketing while security cleanup disables all delivery', () => {
   const normal = buildAppSessionCleanupUpdates({
     session,
@@ -253,6 +268,54 @@ test('security revoke clears the token and both operational and marketing delive
   assert.equal(revoked.operationalEligible, false);
   assert.equal(revoked.marketingEligible, false);
   assert.equal(revoked.status, 'revoked');
+});
+
+test('first enable after initial denial activates exact-session operational and marketing delivery together', async () => {
+  const db = memoryDb({
+    app_sessions: { [session.authUid]: session },
+    tours: { TOUR_1: { participants: { [session.authUid]: participant } } },
+  });
+  const register = input => updateNotificationDevice({ db, authUid: session.authUid, nowMs, clock: () => nowMs, input: {
+    appSessionId: session.sessionId, appSessionRevision: session.sessionRevision, tourId: session.tourId,
+    operationalEligible: true, ...input,
+  } });
+  const denied = await register({ action: 'reconcile', permissionState: 'denied', pushToken: null });
+  assert.equal(denied.body.device.operationalEligible, false);
+  const enabled = await register({ action: 'preferences', permissionState: 'granted', pushToken: token,
+    marketingPreferences: { day_trips: true } });
+  assert.equal(enabled.body.device.operationalEligible, true);
+  assert.equal(enabled.body.device.marketingEligible, true);
+  assert.equal(db.data.notification_devices[session.authUid].operationalSessionId, session.sessionId);
+  const withdrawn = await register({ action: 'preferences', marketingPreferences: { day_trips: false } });
+  assert.equal(withdrawn.body.device.operationalEligible, true);
+  assert.equal(withdrawn.body.device.marketingEligible, false);
+  assert.equal(db.data.notification_marketing_audience.v1.day_trips[session.authUid], undefined);
+});
+
+test('logged-out foreground preserves only opted-in marketing or independent safety escalation', async () => {
+  for (const [consent, admin] of [[false, false], [true, false], [false, true]]) {
+    const db = memoryDb({ admin_users: { phone: admin }, notification_devices: {
+      phone: { marketingPreferences: { day_trips: consent }, status: 'inactive' },
+    } });
+    const result = await updateNotificationDevice({ db, authUid: 'phone', nowMs, input: {
+      action: 'reconcile', permissionState: 'granted', pushToken: token,
+    } });
+    assert.equal(result.body.device.operationalEligible, false);
+    assert.equal(result.body.device.marketingEligible, consent);
+    assert.equal(db.data.notification_devices.phone.pushToken, consent || admin ? token : null);
+  }
+});
+
+test('automatic re-registration cannot reverse an administrative security revoke', async () => {
+  const db = memoryDb({ notification_devices: { phone: {
+    status: 'revoked', marketingPreferences: { day_trips: true }, authoritySessionId: session.sessionId,
+  } } });
+  const result = await updateNotificationDevice({ db, authUid: 'phone', nowMs, input: {
+    action: 'reconcile', permissionState: 'granted', pushToken: token,
+  } });
+  assert.equal(result.body.reason, 'DEVICE_REVOKED');
+  assert.equal(db.data.notification_devices.phone.status, 'revoked');
+  assert.equal(db.data.notification_devices.phone.pushToken, undefined);
 });
 
 test('an already-applied device mutation repairs consent and marketing membership', async () => {

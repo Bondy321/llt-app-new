@@ -9,9 +9,11 @@ export default function useNotificationSessionNavigation({
   authContextSettled = true,
   appSession,
   bookingId,
+  driverTourPackFeature,
   isConnected,
   isDriver,
   navigateTo,
+  responseReady = true,
   roleContextSettled,
   sessionContextSettled,
   tourId,
@@ -32,10 +34,12 @@ export default function useNotificationSessionNavigation({
   responseContextRef.current = {
     authUid,
     appSession,
+    driverTourPackFeature,
+    responseReady,
     activeTourId: hasLiveAppSession ? tourId : null,
     hasAppSession: hasLiveAppSession,
     hasAuth: Boolean(authUid),
-    isDriver: hasLiveAppSession && Boolean(isDriver),
+    isDriver: hasLiveAppSession && Boolean(isDriver) && appSession?.principalType === 'driver',
     authContextSettled: authContextSettled !== false,
     sessionContextSettled: typeof sessionContextSettled === 'boolean'
       ? sessionContextSettled
@@ -59,21 +63,19 @@ export default function useNotificationSessionNavigation({
 
     const subscription = subscribeToNotificationResponses({
       getContext: () => responseContextRef.current || {},
-      onNavigate: async ({ screen, params }) => {
-        const responseTourId = params?.tourId || responseContextRef.current?.activeTourId;
+      onNavigate: ({ screen, params }) => {
         const navigate = navigateRef.current;
         if (typeof navigate !== 'function') throw new Error('Notification navigation is not ready');
         navigate(screen, params);
-        if (params?.noticeId && responseTourId) {
-          try {
-            await acknowledgeCurrentNotice({ getContext: () => responseContextRef.current,
-              tourId: responseTourId, noticeId: params.noticeId });
-          } catch (error) {
+        // Only announcements and itineraries have records in tour_notifications.
+        // An offline or evicted notice must never replay a successful navigation.
+        if (params?.noticeId && params.tourId && (screen === 'Chat' || screen === 'Itinerary')) {
+          acknowledgeCurrentNotice({ getContext: () => responseContextRef.current,
+            tourId: params.tourId, noticeId: params.noticeId }).catch((error) => {
             logger.warn('Navigation', 'Notification read state could not be persisted', {
               screen, error: error?.message || String(error),
             });
-            throw error; // The response remains pending and safely retryable.
-          }
+          });
         }
       },
     });
@@ -93,8 +95,11 @@ export default function useNotificationSessionNavigation({
     authContextSettled,
     authUid,
     bookingId,
+    driverTourPackFeature?.enabled,
+    driverTourPackFeature?.loading,
     isDriver,
     navigateTo,
+    responseReady,
     roleContextSettled,
     sessionContextSettled,
     tourId,

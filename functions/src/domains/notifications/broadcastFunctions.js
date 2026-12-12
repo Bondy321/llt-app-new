@@ -14,7 +14,8 @@ const { enqueueNotificationJob } = require('./notificationJobs');
 const { TERMINAL_NOTIFICATION_JOB_STATUSES } = require('./notificationJobStatus');
 const { buildChatNotificationJob, buildMarketingNotificationJob } = require('./notificationProducerJobs');
 const { buildTourNotificationRecord, persistTourNotification } = require('./notificationState');
-const { runNotificationSourceHandoff } = require('./notificationSourceHandoff');
+const { syncNotificationSourceStatus } = require('./notificationSourceStatus');
+const { runNotificationSourceHandoff, sourceTimeMs } = require('./notificationSourceHandoff');
 const { NOTIFICATION_RETENTION_MS } = require('./notificationRetentionIntegration');
 
 /** @param {any} value */
@@ -122,13 +123,14 @@ const resolveBroadcastDeliveryStatus = ({ successCount = 0, errorCount = 0, reci
 };
 
 /** @param {any} input */
-const updateBroadcastDelivery = async ({ root, targetId, broadcastId, status, details = {} }) => {
+const updateBroadcastDelivery = async ({ root, targetId, broadcastId, status, details = {}, db = admin.database(), job }) => {
+  if (job) return syncNotificationSourceStatus(db, job);
   if (!isValidFirebaseKey(targetId) || !isValidFirebaseKey(broadcastId)) return;
   const nowMs = Date.now();
   const payload = { deliveryStatus: status, deliveryUpdatedAtMs: nowMs, ...details };
-  const targetRef = admin.database().ref(`${root}/${targetId}/${broadcastId}`);
+  const targetRef = db.ref(`${root}/${targetId}/${broadcastId}`);
   await targetRef.transaction((current) => {
-    if (!current) return current;
+    if (!current || (!details.deliveryJobId && current.deliveryJobId)) return current;
     if (details.deliveryJobId && current.deliveryJobId === details.deliveryJobId
       && BROADCAST_TERMINAL_STATUSES.has(current.deliveryStatus)
       && !BROADCAST_TERMINAL_STATUSES.has(status)) return current;
@@ -167,7 +169,7 @@ const enqueueTourBroadcastEvent = async (event, {
   const validation = validateBroadcastData(broadcast);
   if (!validation.valid || !(await verifyAuthor(broadcast.createdByUid))) {
     await publishStatus({
-      root: 'broadcasts', targetId: tourId, broadcastId, status: 'failed',
+      db, root: 'broadcasts', targetId: tourId, broadcastId, status: 'failed',
       details: { deliveryErrorCode: validation.valid ? 'INVALID_AUTHOR' : 'INVALID_PAYLOAD' },
     });
     return null;
@@ -186,7 +188,8 @@ const enqueueTourBroadcastEvent = async (event, {
   };
   const tourName = (await db.ref(`tours/${tourId}/name`).once('value')).val() || 'Tour Chat';
   const job = buildChatNotificationJob({
-    tourId, messageId: broadcastId, messageData, tourName, isAdmin: true, nowMs,
+    tourId, messageId: broadcastId, messageData, tourName, isAdmin: true,
+    nowMs: sourceTimeMs(event, broadcast.createdAtMs, nowMs),
   });
   const result = await runNotificationSourceHandoff({
     persistSource: () => Promise.all([
@@ -203,7 +206,7 @@ const enqueueTourBroadcastEvent = async (event, {
     ]),
     enqueue: () => enqueueJob({ db, job }),
     publishStatus: (enqueued) => publishStatus({
-      root: 'broadcasts', targetId: tourId, broadcastId, status: enqueued.job.status,
+      db, job: enqueued.job, root: 'broadcasts', targetId: tourId, broadcastId, status: enqueued.job.status,
       details: { deliveryJobId: enqueued.jobId },
     }),
   });
@@ -211,21 +214,25 @@ const enqueueTourBroadcastEvent = async (event, {
 };
 
 /** @param {any} event */
-const enqueueCategoryBroadcastEvent = async (event) => {
+const enqueueCategoryBroadcastEvent = async (event, {
+  db = admin.database(), verifyAuthor = verifyBroadcastAuthor, nowMs = Date.now(),
+} = {}) => {
   const { categoryKey, broadcastId } = event.params;
   const broadcast = event.data?.val?.() || {};
   if (!isValidFirebaseKey(categoryKey) || !isValidFirebaseKey(broadcastId)) return null;
   const validation = validateCategoryBroadcastData(categoryKey, broadcast);
-  if (!validation.valid || !(await verifyBroadcastAuthor(broadcast.createdByUid))) {
+  if (!validation.valid || !(await verifyAuthor(broadcast.createdByUid))) {
     await updateBroadcastDelivery({
-      root: 'category_broadcasts', targetId: categoryKey, broadcastId, status: 'failed',
+      db, root: 'category_broadcasts', targetId: categoryKey, broadcastId, status: 'failed',
       details: { deliveryErrorCode: validation.valid ? 'INVALID_AUTHOR' : 'INVALID_PAYLOAD' },
     });
     return null;
   }
-  const nowMs = Date.now();
+  // The admin write is immutable. An omitted expiry must be derived from
+  // that write, not the clock of whichever trigger attempt reaches enqueue.
+  const createdAtMs = sourceTimeMs(event, broadcast.createdAtMs, nowMs);
   const categoryLabel = broadcast.categoryLabel || resolveTourNotificationCategoryLabel(categoryKey);
-  const job = buildMarketingNotificationJob({ categoryKey, broadcastId, categoryLabel, broadcast, nowMs });
+  const job = buildMarketingNotificationJob({ categoryKey, broadcastId, categoryLabel, broadcast, nowMs: Math.min(broadcast.createdAtMs, createdAtMs) });
   const marketingDetail = {
     schemaVersion: 1,
     broadcastId,
@@ -244,11 +251,11 @@ const enqueueCategoryBroadcastEvent = async (event) => {
     // Trigger replay must not move the explicit content/retention boundary or
     // overwrite delivery state already published by the durable worker.
     persistSource: () => persistMarketingNotificationDetail({
-      db: admin.database(), broadcastId, detail: marketingDetail,
+      db, broadcastId, detail: marketingDetail,
     }),
-    enqueue: () => enqueueNotificationJob({ job }),
+    enqueue: () => enqueueNotificationJob({ db, job }),
     publishStatus: (enqueued) => updateBroadcastDelivery({
-      root: 'category_broadcasts', targetId: categoryKey, broadcastId, status: enqueued.job.status,
+      db, job: enqueued.job, root: 'category_broadcasts', targetId: categoryKey, broadcastId, status: enqueued.job.status,
       details: { deliveryJobId: enqueued.jobId },
     }),
   });

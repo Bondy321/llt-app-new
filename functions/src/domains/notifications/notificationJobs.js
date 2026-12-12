@@ -156,22 +156,27 @@ const enqueueNotificationJob = async ({ db = admin.database(), job, afterCoalesc
   });
   created = Boolean(created && result?.committed);
 
+  // A retry must finish the original handoff, including its due time and
+  // coalescing order. Its own invocation clock can be hours later.
+  job = result?.snapshot?.val?.() || job;
   let supersededByJobId = null;
   let supersedesJobId = null;
   if (job.coalescingKey) {
     const stateRef = db.ref(`notification_job_coalescing_v2/${job.coalescingKey}`);
     // eslint-disable-next-line complexity -- total ordering must handle legacy and current coalescing records
     await stateRef.transaction((current) => {
+      supersededByJobId = null;
+      supersedesJobId = null;
       const currentOrder = Number(current?.sourceOrderMs || current?.updatedAtMs || 0);
       const nextOrder = Number(job.sourceOrderMs || job.createdAtMs || 0);
+      if (current?.jobId === job.jobId) {
+        supersedesJobId = current.previousJobId || null;
+        return current;
+      }
       const currentTie = String(current?.sourceId || current?.jobId || '');
       const nextTie = String(job.sourceId || job.jobId);
       if (current?.jobId && (currentOrder > nextOrder || (currentOrder === nextOrder && currentTie > nextTie))) {
         supersededByJobId = current.jobId;
-        return current;
-      }
-      if (current?.jobId === job.jobId) {
-        supersedesJobId = current.previousJobId || null;
         return current;
       }
       supersedesJobId = current?.jobId || null;

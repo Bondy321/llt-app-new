@@ -19,14 +19,19 @@ const mapWithConcurrency = async (items, concurrency, callback) => {
   return results;
 };
 
+// A slow audience can still be enumerating when its first receipts arrive.
+// Use the same final state here and when receipt/retry workers reconcile.
 const resolveFanoutStatus = (counts) => {
   if (Number(counts.retrying || 0) > 0) return 'retrying';
   if (Number(counts.receiptPending || 0) > 0) return 'receipt_pending';
-  if (Number(counts.submissionUnknown || 0) > 0) {
-    const known = Number(counts.ticketAccepted || 0) + Number(counts.ticketRejected || 0)
-      + Number(counts.receiptAccepted || 0) + Number(counts.receiptRejected || 0);
-    return known > 0 ? 'partial' : 'submission_unknown';
-  }
+  const accepted = Number(counts.receiptAccepted || 0);
+  const rejected = Number(counts.receiptRejected || 0);
+  const ticketRejected = Number(counts.ticketRejected || 0);
+  // An accepted ticket with no conclusive receipt is still an unknown outcome.
+  if (Number(counts.submissionUnknown || 0) > 0) return accepted + rejected + ticketRejected > 0 ? 'partial' : 'submission_unknown';
+  if (accepted > 0) return rejected + ticketRejected > 0 ? 'partial' : 'provider_accepted';
+  if (rejected > 0) return 'provider_rejected';
+  if (ticketRejected > 0) return 'ticket_rejected';
   return Number(counts.eligible || 0) === 0 ? 'no_recipients' : 'ticket_rejected';
 };
 

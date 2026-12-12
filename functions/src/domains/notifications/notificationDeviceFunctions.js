@@ -13,7 +13,7 @@ const { isValidPushToken, TOUR_NOTIFICATION_CATEGORY_KEYS } = require('./notific
 const {
   buildMarketingAudienceUpdates,
 } = require('./notificationMarketingAudience');
-const { resolveOperationalAuthority } = require('./notificationAudiencePage');
+const { isOperationsAdmin, resolveOperationalAuthority } = require('./notificationAudiencePage');
 const { verifyOperationsAdminAccess } = require('../administration/public');
 const { publishNotificationMutation } = require('./notificationMutationPublication');
 const { transitionSafetyAlertStatus } = require('../safety/public');
@@ -55,7 +55,15 @@ const resolveDeviceInput = (input, existing) => {
   if (token && !isValidPushToken(token)) return { error: 'INVALID_PUSH_TOKEN' };
   return { marketingPreferences, hasMarketingConsent: Object.values(marketingPreferences).some(Boolean), permissionState, permissionAllowsPush, token };
 };
-const shouldKeepToken = (action, state) => state.permissionAllowsPush && action !== 'security_revoke' && !(action === 'logout' && !state.hasMarketingConsent);
+const shouldKeepToken = async (db, authUid, action, state, authority) => {
+  if (!state.permissionAllowsPush || !state.token || action === 'security_revoke') return false;
+  if (state.hasMarketingConsent) return true;
+  if (action === 'logout') return false;
+  // Normal app startup, token rotation and foregrounding run even on Login.
+  // They must not undo a no-consent logout. Safety escalation is independent
+  // of tour login for server-verified operations administrators.
+  return Boolean(authority.sessionId) || isOperationsAdmin(db, authUid);
+};
 const resolveDeviceStatus = (token, state) => token ? 'active' : (state.permissionAllowsPush ? 'inactive' : state.permissionState);
 const resolveStoredBoolean = (input, existing, key) => (
   Object.prototype.hasOwnProperty.call(input || {}, key) ? input[key] === true : existing?.[key] === true
@@ -69,7 +77,7 @@ const isMarketingDeliveryEligible = (action, state, token) => Boolean(
 const resolveOperationalRequest = (input, existing) => {
   const preserveExisting = input?.action === 'preferences';
   return {
-    requested: input?.action === 'reconcile'
+    requested: input?.action === 'reconcile' || (preserveExisting && hasOwn(input, 'operationalEligible'))
       ? input?.operationalEligible === true
       : preserveExisting && existing.operationalEligible === true,
     tourId: optionalString(input?.tourId, 160)
@@ -277,6 +285,14 @@ const applyNotificationDeviceMutation = async ({
     operationalEligible: nextRecord.operationalEligible, marketingEligible: nextRecord.marketingEligible,
     status: nextRecord.status, tokenHash: nextRecord.tokenHash, registrationRevision: revision, updatedAtMs: nowMs } } };
 };
+const remainsRevoked = (existing, authority) => existing.status === 'revoked' && (!authority.sessionId
+  || authority.sessionId === existing.authoritySessionId || authority.sessionId === existing.lastMutationSessionId);
+// Reassignment can change the tour without rotating the session ID. A late
+// registration from that same phone must not clear the new tour's binding.
+const staleRegistration = (input, action, session, authority) => Boolean(authority.sessionId
+  && (action === 'preferences' || action === 'reconcile')
+  && ((input.appSessionRevision != null && session.sessionRevision !== readPositiveRevision(input.appSessionRevision))
+    || (input.operationalEligible === true && input.tourId !== session.tourId)));
 const processLockedNotificationDeviceUpdate = async ({ db, ref, authUid, input, action, nowMs, clock, expiresAtMs, createPublisher }) => {
   const existing = (await ref.once('value')).val() || {};
   const tombstone = (await db.ref(`notification_device_tombstones/${authUid}`).once('value')).val();
@@ -287,13 +303,15 @@ const processLockedNotificationDeviceUpdate = async ({ db, ref, authUid, input, 
   const requestedSessionId = optionalString(input?.appSessionId, 80);
   const publication = (await db.ref(`app_session_authority/${authUid}`).once('value')).val();
   const authority = resolveRegistrationAuthority({ authUid, requestedSessionId, session, publication, nowMs: clock(), action, existing });
-  if (authority.rejected) return ignoredDeviceMutation('STALE_APP_SESSION');
+  if (authority.rejected || staleRegistration(input, action, session, authority)) return ignoredDeviceMutation('STALE_APP_SESSION');
+  if (remainsRevoked(existing, authority)) return ignoredDeviceMutation('DEVICE_REVOKED');
   // Recovery logout can reduce existing delivery, never install a new token,
   // permission or consent from an expired request.
-  const effectiveInput = authority.endedLogout ? { action, appSessionId: requestedSessionId } : input;
+  const effectiveInput = action === 'logout' || action === 'security_revoke'
+    ? { action, appSessionId: requestedSessionId } : input;
   const state = resolveDeviceInput(effectiveInput, existing);
   if (state.error) return { status: 400, body: { success: false, reason: state.error } };
-  const token = shouldKeepToken(action, state) ? state.token : null;
+  const token = await shouldKeepToken(db, authUid, action, state, authority) ? state.token : null;
   // The local deadline stops new preparation. Restricted publication additionally
   // checks current authority and the deadline at the actual server commit.
   const canMutate = () => clock() < expiresAtMs

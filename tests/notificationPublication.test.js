@@ -304,3 +304,191 @@ test('prepared monitoring covers every notification queue lane and missing healt
   assert.deepEqual(condition.aggregations, [{ alignmentPeriod: '60s', perSeriesAligner: 'ALIGN_SUM', crossSeriesReducer: 'REDUCE_SUM', groupByFields: [] }]);
   assert.ok(policy.activationRequirements.some(value => value.includes('real schema-2 heartbeat')));
 });
+
+const { processDueNotificationReceipts, retryDueNotificationAttempts } = require('../functions/src/domains/notifications/notificationReceipts');
+const { requeueFailedNotificationJob } = require('../functions/src/domains/notifications/notificationAdminFunctions');
+const takeAttempt = async (db, uid) => {
+  const target = recipient(uid);
+  const claimed = await worker.claimDeliveryAttempt(db, job, target, now);
+  return { recipient: target, claimed, message: worker.buildExpoPushMessage(job, target, now) };
+};
+const prepareReceipt = async hooks => {
+  const db = fixture(hooks);
+  await db.ref(`notification_jobs_v2/${job.jobId}`).update({
+    fanoutCompletedAtMs: now, status: 'receipt_pending', 'counts/eligible': 1,
+    sourceType: 'tour_announcement', tourId: 'tour', navigation: { messageId: 'notice' },
+  });
+  await db.ref('broadcasts/tour/notice').set({ deliveryJobId: job.jobId, deliveryStatus: 'receipt_pending' });
+  const item = await takeAttempt(db, 'A');
+  await worker.sendPreparedChunks(db, job, [item], {
+    chunkPushNotifications: values => [values],
+    sendPushNotificationsAsync: async () => [{ status: 'ok', id: 'receiptA' }],
+  }, now, () => now);
+  return { db, attemptPath: `notification_delivery_attempts_v2/${item.claimed.attemptId}` };
+};
+
+test('terminal receipt source failure replays from its old pointer without a second provider lookup', async () => {
+  let fired = false;
+  const { db, attemptPath } = await prepareReceipt({ beforeTransaction: ({ pathName }) => {
+    if (pathName === 'broadcasts/tour/notice' && !fired) { fired = true; throw new Error('source unavailable'); }
+  } });
+  let calls = 0;
+  const expo = { getPushNotificationReceiptsAsync: async () => { calls += 1; return { receiptA: { status: 'ok' } }; } };
+  const due = now + worker.RECEIPT_DUE_DELAY_MS;
+  await assert.rejects(processDueNotificationReceipts({ db, nowMs: due, expo }), /source unavailable/u);
+  assert.ok(db.getAtPath(attemptPath).publicationPending);
+  assert.equal(Object.keys(db.data.notification_receipt_due_queue_v2).length, 1);
+  await processDueNotificationReceipts({ db, nowMs: due + 120_001, expo });
+  assert.equal(calls, 1);
+  const result = db.getAtPath('broadcasts/tour/notice');
+  assert.equal(result.providerAcceptedCount, 1);
+  assert.equal(result.deliveryStatus, 'provider_accepted');
+  assert.equal(result.deliveryCompletedAtMs, due);
+  assert.ok(db.getAtPath(`notification_jobs_v2/${job.jobId}/retentionDueAtMs`) > due);
+  assert.equal(db.getAtPath(attemptPath).publicationPending, null);
+  assert.equal(Object.keys(db.data.notification_receipt_due_queue_v2).length, 0);
+});
+
+test('malformed receipt remains pending, then unresolved without a false rejection or automatic resend', async () => {
+  const { db, attemptPath } = await prepareReceipt();
+  const expo = { getPushNotificationReceiptsAsync: async () => ({ receiptA: { status: 'error' } }) };
+  const first = await processDueNotificationReceipts({ db, nowMs: now + worker.RECEIPT_DUE_DELAY_MS, expo });
+  assert.equal(first.missing, 1);
+  assert.equal(db.getAtPath(attemptPath).safeErrorCode, 'MALFORMED_RECEIPT');
+  const final = await processDueNotificationReceipts({ db, nowMs: now + 86400000, expo });
+  assert.equal(final.unknown, 1);
+  const delivery = db.getAtPath('broadcasts/tour/notice');
+  assert.equal(delivery.deliveryStatus, 'submission_unknown');
+  assert.equal(delivery.ticketAcceptedCount, 1);
+  assert.equal(delivery.submissionUnknownCount, 1);
+  assert.equal(delivery.rejectedCount, 0);
+  assert.equal(Object.keys(db.data.notification_attempt_retry_queue_v2).length, 0);
+});
+
+test('early receipt acceptance survives the final page of a slow fanout', async () => {
+  const db = fixture();
+  const ref = db.ref(`notification_jobs_v2/${job.jobId}`);
+  await ref.update({ counts: { audience: 1, eligible: 1, ticketAccepted: 1, receiptAccepted: 1 } });
+  const result = await worker.commitNotificationAudiencePage(ref, { pageId: 'last', expectedCursor: null,
+    nextCursor: null, increments: {}, skipReasons: {}, nowMs: now });
+  assert.equal(result.job.status, 'provider_accepted');
+});
+
+test('provider budget transaction failure keeps the first send available to retry', async () => {
+  const db = fixture({ beforeTransaction: ({ pathName }) => {
+    if (pathName === 'notification_provider_budget/expo_v1') throw new Error('lost budget acknowledgement');
+  } });
+  const item = await takeAttempt(db, 'A');
+  let sent = false;
+  await worker.sendPreparedChunks(db, job, [item], { chunkPushNotifications: values => [values],
+    sendPushNotificationsAsync: async () => { sent = true; } }, now, () => now);
+  assert.equal(sent, false);
+  const attempt = db.data.notification_delivery_attempts_v2[item.claimed.attemptId];
+  assert.equal(attempt.status, 'retrying');
+  assert.equal(attempt.attemptNumber, 0);
+  assert.equal(attempt.retryable, true);
+  assert.equal(attempt.safeErrorCode, 'PROJECT_PROVIDER_BUDGET_UNAVAILABLE');
+});
+
+test('one failed ticket persistence still saves every subsequent ticket and never resends the uncertain one', async () => {
+  let failingPath;
+  const db = fixture({ beforeTransaction: ({ pathName }) => {
+    if (pathName === failingPath) { failingPath = null; throw new Error('lost first write'); }
+  } });
+  const first = await takeAttempt(db, 'A');
+  const second = await takeAttempt(db, 'B');
+  let sends = 0;
+  const expo = { chunkPushNotifications: values => [values], sendPushNotificationsAsync: async () => {
+    sends += 1;
+    failingPath = `notification_delivery_attempts_v2/${first.claimed.attemptId}`;
+    return [{ status: 'ok', id: 'A' }, { status: 'ok', id: 'B' }];
+  } };
+  await assert.rejects(worker.sendPreparedChunks(db, job, [first, second], expo, now, () => now), /lost first write/u);
+  assert.equal(db.data.notification_delivery_attempts_v2[second.claimed.attemptId].ticketId, 'B');
+  await retryDueNotificationAttempts({ db, nowMs: now + 120_001, expo });
+  assert.equal(db.data.notification_delivery_attempts_v2[first.claimed.attemptId].status, 'submission_unknown');
+  assert.equal(sends, 1);
+});
+
+test('manual requeue leaves unsettled and legacy receipt-expired attempts alone', async () => {
+  const db = fixture({ beforeOnce: ({ pathName }) => {
+    assert.equal(pathName.startsWith('notification_devices/'), false, 'ineligible attempts must be skipped before device access');
+  } });
+  await db.ref(`notification_jobs_v2/${job.jobId}`).update({ status: 'partial', completedAtMs: now, fanoutCompletedAtMs: now });
+  for (const [index, status] of ['prepared', 'request_started', 'receipt_pending', 'provider_rejected'].entries()) {
+    const uid = `phone_${index}`;
+    const attemptId = `attempt_${index}`;
+    await db.ref(`notification_job_recipients_v2/${job.jobId}/${uid}`).set({ generation: 1, attemptId });
+    await db.ref(`notification_delivery_attempts_v2/${attemptId}`).set({
+      jobId: job.jobId, recipientUid: uid, status, safeErrorCode: index === 3 ? 'RECEIPT_EXPIRED' : null,
+    });
+  }
+  const result = await requeueFailedNotificationJob({ db, jobId: job.jobId, nowMs: now + 1 });
+  assert.equal(result.requeued, 0);
+  assert.equal(result.skipped, 4);
+});
+
+test('pre-dispatch write interruption recovers the whole chunk without charging a send', async () => {
+  let lost = false;
+  const db = fixture({ afterTransaction: ({ next, pathName }) => {
+    if (!lost && next?.status === 'request_started' && next.recipientUid === 'B'
+      && pathName.startsWith('notification_delivery_attempts_v2/')) {
+      lost = true;
+      throw new Error('request marker acknowledgement lost');
+    }
+  } });
+  const items = [await takeAttempt(db, 'A'), await takeAttempt(db, 'B')];
+  let sends = 0;
+  await assert.rejects(worker.sendPreparedChunks(db, job, items, { chunkPushNotifications: values => [values],
+    sendPushNotificationsAsync: async () => { sends += 1; } }, now, () => now), /marker acknowledgement lost/u);
+  assert.equal(sends, 0);
+  for (const value of Object.values(db.data.notification_delivery_attempts_v2)) {
+    assert.equal(value.status, 'retrying');
+    assert.equal(value.attemptNumber, 0);
+    assert.equal(value.retryable, true);
+  }
+  assert.equal(Object.keys(db.data.notification_attempt_retry_queue_v2).length, 2);
+});
+
+test('a removed job or privacy tombstone cannot trigger receipt lookups or repopulate accounting', async () => {
+  for (const replacement of [null, { jobId: job.jobId, status: 'privacy_deleted' }]) {
+    const { db } = await prepareReceipt();
+    const path = `notification_jobs_v2/${job.jobId}`;
+    await db.ref(path).set(replacement);
+    let lookups = 0;
+    const result = await processDueNotificationReceipts({ db, nowMs: now + worker.RECEIPT_DUE_DELAY_MS,
+      expo: { getPushNotificationReceiptsAsync: async () => { lookups += 1; return {}; } } });
+    assert.equal(result.checked, 0);
+    assert.equal(lookups, 0);
+    assert.deepEqual(db.getAtPath(path) || null, replacement);
+    assert.equal(Object.keys(db.data.notification_receipt_due_queue_v2).length, 0);
+    if (replacement) assert.equal(Object.values(db.data.notification_delivery_attempts_v2)[0].status, 'expired');
+  }
+});
+
+test('a transient error on a retry releases its lease and respects the final allowed submission', async () => {
+  const db = fixture();
+  const target = await takeAttempt(db, 'A');
+  const expo = { chunkPushNotifications: messages => [messages],
+    sendPushNotificationsAsync: async () => [{ status: 'error', details: { error: 'MessageRateExceeded' } }] };
+  const limitedJob = { ...job, maxAttempts: 3 };
+  await db.ref(`notification_jobs_v2/${job.jobId}`).set({ ...db.getAtPath(`notification_jobs_v2/${job.jobId}`),
+    fanoutCompletedAtMs: now, status: 'retrying', maxAttempts: 3 });
+  await worker.sendPreparedChunks(db, limitedJob, [target], expo, now, () => now);
+  const { attemptId } = target.claimed;
+  const load = () => db.getAtPath(`notification_delivery_attempts_v2/${attemptId}`);
+  for (const expected of [2, 3]) {
+    const attempt = load();
+    const time = attempt.availableAtMs;
+    await worker.retryNotificationDeliveryAttempt({ db, job: limitedJob, attemptId, attempt,
+      recipient: target.recipient, expo, nowMs: time, providerClock: () => time });
+    assert.equal(load().attemptNumber, expected);
+    assert.equal(load().retryLease, null);
+  }
+  assert.equal(load().status, 'ticket_rejected');
+  assert.equal(Object.keys(db.data.notification_attempt_retry_queue_v2).length, 0);
+  const counts = db.getAtPath(`notification_jobs_v2/${job.jobId}/counts`);
+  assert.equal(counts.ticketRejected, 1);
+  assert.equal(counts.receiptRejected, 0);
+  assert.equal(counts.retrying, 0);
+});

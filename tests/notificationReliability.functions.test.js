@@ -414,6 +414,19 @@ test('exact group-photo Function output creates one photo-policy job and honours
   });
   assert.equal(off.reason, 'opted_out');
   assert.equal(on.eligible, true);
+  const evaluatePhoto = profile => __testables.evaluateNotificationAudienceCandidate({
+    db, job, nowMs, candidate: { authUid: 'recipient', device, profile },
+  });
+  assert.equal((await evaluatePhoto({})).reason, 'opted_out');
+  const binding = values['notification_devices/recipient'];
+  const optedIn = { preferences: { ops: { group_photos: true } } };
+  binding.operationalSessionId = 'previous-login';
+  binding.operationalSessionRevision = session.sessionRevision;
+  assert.equal((await evaluatePhoto(optedIn)).eligible, false);
+  binding.operationalSessionId = session.sessionId;
+  assert.equal((await evaluatePhoto(optedIn)).eligible, true);
+  binding.operationalSessionRevision += 1;
+  assert.equal((await evaluatePhoto(optedIn)).eligible, false);
 });
 
 test('safety jobs carry exact event routing and all routes carry a bounded expiry', () => {
@@ -590,13 +603,15 @@ test('receipt processor accepts success, retries temporary errors, warns on conf
   assert.equal(db.data.notification_devices.recipient.pushToken, expoToken, 'a newer token must never be cleared by an old receipt');
 });
 
-test('missing or failed receipt lookups retry inside their window and reject after expiry', async () => {
+test('missing or failed receipt lookups retry inside their window and remain unknown after expiry', async () => {
   const job = buildJob();
   const pending = (id, expiresAtMs) => ({ jobId: job.jobId, ticketId: id, status: 'receipt_pending', receiptStatus: 'receipt_pending', receiptDueAtMs: nowMs, receiptWindowExpiresAtMs: expiresAtMs });
   const db = createMemoryDb({ notification_jobs_v2: { [job.jobId]: job }, ...queueAttempts({ missing: pending('missing', nowMs + 1), expired: pending('expired', nowMs), failed: pending('failed', nowMs + 1) }, 'receipt', 'receiptDueAtMs') });
   const missing = await __testables.processDueNotificationReceipts({ db, nowMs, expo: { getPushNotificationReceiptsAsync: async () => ({}) } });
   assert.equal(missing.missing, 2);
-  assert.equal(missing.rejected, 1);
+  assert.equal(missing.rejected, 0);
+  assert.equal(missing.unknown, 1);
+  assert.equal(db.data.notification_delivery_attempts_v2.expired.status, 'submission_unknown');
   assert.equal(db.data.notification_delivery_attempts_v2.expired.safeErrorCode, 'RECEIPT_EXPIRED');
   const failedDb = createMemoryDb({ notification_jobs_v2: { [job.jobId]: job }, ...queueAttempts({ failed: pending('failed', nowMs + 1) }, 'receipt', 'receiptDueAtMs') });
   const failed = await __testables.processDueNotificationReceipts({ db: failedDb, nowMs, expo: { getPushNotificationReceiptsAsync: async () => { throw new Error('offline'); } } });
