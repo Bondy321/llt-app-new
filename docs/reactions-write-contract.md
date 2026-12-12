@@ -31,7 +31,7 @@ Remove only the user leaf node:
 
 ### Toggle reaction
 
-1. Read the current emoji node.
+1. In the UI, resolve the actor from the current message snapshot and request the intended add or remove. The compatibility toggle service reads the actor leaf.
 2. Add/remove only the canonical user leaf.
 3. Never overwrite `reactions/{emoji}` as part of toggle.
 

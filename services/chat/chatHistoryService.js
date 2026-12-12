@@ -7,7 +7,6 @@ const {
   logReactionEvent,
   maskUserId,
   normalizeMessageLimit,
-  normalizeMessageTimestamp,
   parseTimestampToMillis,
   resolveRealtimeDb,
   summarizeErrorForDbLog,
@@ -22,168 +21,107 @@ const {
   hydrateGroupPhotoMessages,
   photoPlaceholders,
   normalizeChatScope,
+  normalizeStoredMessage,
   readMessagesFromSnapshot,
 } = require('./chatMessageModel');
 
-const subscribeToChatMessages = (tourId, onMessagesUpdate, dbInstance, options = {}) => {
-  try {
-    // Validate inputs
-    const validatedTourId = validateTourId(tourId);
-    validateCallback(onMessagesUpdate);
+// Realtime Database places every string after every number. A single
+// limitToLast would stop surfacing new server timestamps as soon as one
+// window of legacy ISO messages existed, regardless of their actual dates.
+const timestampWindows = (ref, { limit, beforeTimestamp, beforeMessageId, overfetch = 0 }) => {
+  const options = { limit, beforeTimestamp, beforeMessageId, overfetch };
+  if (typeof ref.startAt !== 'function' || typeof ref.endAt !== 'function') {
+    return [buildTimestampQuery(ref, options)];
+  }
+  const beforeMs = parseTimestampToMillis(beforeTimestamp);
+  const dated = Number.isFinite(beforeMs);
+  return [
+    buildTimestampQuery(ref, {
+      ...options, startTimestamp: 0, beforeTimestamp: dated ? beforeMs : Number.MAX_SAFE_INTEGER,
+    }),
+    buildTimestampQuery(ref, {
+      ...options, startTimestamp: '',
+      beforeTimestamp: dated ? new Date(beforeMs).toISOString() : null,
+    }),
+  ];
+};
 
-    const db = dbInstance || resolveRealtimeDb();
+const combineWindows = windows => {
+  const rows = new Map();
+  windows.forEach(window => window.forEach(row => rows.set(row.id, row)));
+  return Array.from(rows.values()).sort((a, b) =>
+    (a.timestampMs ?? 0) - (b.timestampMs ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+};
 
-    if (!db) {
-      logChatEvent('warn', 'chat_subscription_skipped_database_unavailable', { tourId: validatedTourId });
-      return () => {};
-    }
-    logChatEvent('info', 'chat_subscription_started', {
-      tourId: validatedTourId,
-      limit: normalizeMessageLimit(options.limit, DEFAULT_LIVE_MESSAGE_LIMIT),
-    });
-
-    const messagesRef = db.ref(`chats/${validatedTourId}/messages`);
-    const messagesQuery = buildTimestampQuery(messagesRef, {
-      limit: normalizeMessageLimit(options.limit, DEFAULT_LIVE_MESSAGE_LIMIT),
-    });
-
-    let generation = 0;
-    const listener = messagesQuery.on('value', (snapshot) => {
-      const currentGeneration = ++generation;
-      let messages;
+const subscribeToRoom = (scope, tourId, onMessagesUpdate, dbInstance, options = {}) => {
+  const subscriptions = [];
+  let active = true;
+  let generation = 0;
+  const stop = () => {
+    active = false;
+    generation += 1;
+    for (const { query, listener } of subscriptions.splice(0)) {
       try {
-        messages = readMessagesFromSnapshot(snapshot);
-        const reactionSummary = summarizeMessagesForReactionDebug(messages);
-        logReactionEvent('info', 'reaction_subscription_snapshot', {
-          tourId: validatedTourId,
-          chatType: 'group',
-          ...reactionSummary,
-        });
-      } catch (error) {
-        logChatEvent('error', 'chat_subscription_snapshot_processing_failed', {
-          tourId: validatedTourId,
-          error: summarizeErrorForDbLog(error),
-        });
-        options.onError?.(error);
-        return;
-      }
-      const hasPhotoReferences = messages.some((message) => message?.type === 'image' && message?.photoId);
-      if (!hasPhotoReferences) {
-        onMessagesUpdate(messages);
-        return;
-      }
-      onMessagesUpdate(photoPlaceholders(messages));
-      hydrateGroupPhotoMessages(validatedTourId, messages, options.resolveGroupPhotoMediaFn, {
-        timeoutMs: options.mediaTimeoutMs,
-        isCurrent: () => currentGeneration === generation,
-      })
-        .then((hydrated) => {
-          if (currentGeneration === generation) onMessagesUpdate(hydrated);
-        })
-        .catch((error) => options.onError?.(error));
-    }, (error) => {
-      logChatEvent('error', 'chat_subscription_failed', {
-        tourId: validatedTourId,
-        error: summarizeErrorForDbLog(error),
-      });
-      options.onError?.(error);
-    });
-
-    // Return unsubscribe function
-    return () => {
-      generation += 1;
-      try {
-        const refForOff = typeof messagesQuery?.off === 'function' ? messagesQuery : messagesRef;
-        refForOff.off('value', listener);
-        logChatEvent('debug', 'chat_subscription_stopped', { tourId: validatedTourId });
+        query.off('value', listener);
       } catch (error) {
         logChatEvent('warn', 'chat_subscription_unsubscribe_failed', {
-          tourId: validatedTourId,
-          error: summarizeErrorForDbLog(error),
+          scope, error: summarizeErrorForDbLog(error),
         });
       }
-    };
-  } catch (error) {
-    logChatEvent('error', 'chat_subscription_setup_failed', {
-      tourId: typeof tourId === 'string' ? tourId.trim() : null,
-      error: summarizeErrorForDbLog(error),
-    });
-    return () => {};
-  }
-};
-
-// Subscribe to internal driver chat messages for a tour
-const subscribeToInternalDriverChat = (tourId, onMessagesUpdate, dbInstance, options = {}) => {
-  const db = dbInstance || resolveRealtimeDb();
-
-  if (!db || !tourId || typeof onMessagesUpdate !== 'function') {
-    logChatEvent('warn', 'internal_chat_subscription_skipped_missing_params', {
-      hasDb: Boolean(db),
-      hasTourId: Boolean(tourId),
-      hasCallback: typeof onMessagesUpdate === 'function',
-    });
-    return () => {};
-  }
-
-  let validatedTourId;
-  try {
-    validatedTourId = validateTourId(tourId);
-  } catch (error) {
-    logChatEvent('error', 'internal_chat_subscription_setup_failed', {
-      tourId: typeof tourId === 'string' ? tourId.trim() : null,
-      error: summarizeErrorForDbLog(error),
-    });
-    options.onError?.(error);
-    return () => {};
-  }
-
-  const messagesRef = db.ref(`internal_chats/${validatedTourId}/messages`);
-  const messagesQuery = buildTimestampQuery(messagesRef, {
-    limit: normalizeMessageLimit(options.limit, DEFAULT_LIVE_MESSAGE_LIMIT),
-  });
-  logChatEvent('info', 'internal_chat_subscription_started', {
-    tourId: validatedTourId,
-    limit: normalizeMessageLimit(options.limit, DEFAULT_LIVE_MESSAGE_LIMIT),
-  });
-
-  const listener = messagesQuery.on('value', (snapshot) => {
-    try {
-      const messages = readMessagesFromSnapshot(snapshot);
-      const reactionSummary = summarizeMessagesForReactionDebug(messages);
-      logReactionEvent('info', 'reaction_subscription_snapshot', {
-        tourId: validatedTourId,
-        chatType: 'internal',
-        ...reactionSummary,
-      });
-      onMessagesUpdate(messages);
-    } catch (error) {
-      logChatEvent('error', 'internal_chat_subscription_snapshot_processing_failed', {
-        tourId: validatedTourId,
-        error: summarizeErrorForDbLog(error),
-      });
-      options.onError?.(error);
-    }
-  }, (error) => {
-    logChatEvent('error', 'internal_chat_subscription_failed', {
-      tourId: validatedTourId,
-      error: summarizeErrorForDbLog(error),
-    });
-    options.onError?.(error);
-  });
-
-  return () => {
-    try {
-      const refForOff = typeof messagesQuery?.off === 'function' ? messagesQuery : messagesRef;
-      refForOff.off('value', listener);
-      logChatEvent('debug', 'internal_chat_subscription_stopped', { tourId: validatedTourId });
-    } catch (error) {
-      logChatEvent('warn', 'internal_chat_subscription_unsubscribe_failed', {
-        tourId: validatedTourId,
-        error: summarizeErrorForDbLog(error),
-      });
     }
   };
+  const fail = error => {
+    if (!active) return;
+    stop();
+    logChatEvent('warn', 'chat_subscription_failed', { scope, error: summarizeErrorForDbLog(error) });
+    options.onError?.(error);
+  };
+  try {
+    validateCallback(onMessagesUpdate);
+    const validatedTourId = validateTourId(tourId);
+    const db = dbInstance || resolveRealtimeDb();
+    if (!db) throw new Error('Realtime database unavailable');
+    const limit = normalizeMessageLimit(options.limit, DEFAULT_LIVE_MESSAGE_LIMIT);
+    const queries = timestampWindows(db.ref(getChatMessagesPath(validatedTourId, scope)), { limit });
+    const windows = queries.map(() => null);
+    for (const [index, query] of queries.entries()) {
+      if (!active) break;
+      const listener = snapshot => {
+        if (!active) return;
+        try {
+          windows[index] = readMessagesFromSnapshot(snapshot);
+          if (windows.some(window => window === null)) return;
+          const messages = combineWindows(windows).slice(-limit);
+          logReactionEvent('info', 'reaction_subscription_snapshot', {
+            tourId: validatedTourId, chatType: scope, ...summarizeMessagesForReactionDebug(messages),
+          });
+          const currentGeneration = ++generation;
+          const isCurrent = () => active && currentGeneration === generation;
+          if (scope !== 'group' || !messages.some(row => row.type === 'image' && row.photoId)) {
+            onMessagesUpdate(messages);
+            return;
+          }
+          onMessagesUpdate(photoPlaceholders(messages));
+          hydrateGroupPhotoMessages(validatedTourId, messages, options.resolveGroupPhotoMediaFn, {
+            timeoutMs: options.mediaTimeoutMs, isCurrent,
+          }).then(hydrated => {
+            if (isCurrent()) onMessagesUpdate(hydrated);
+          }).catch(error => { if (isCurrent()) fail(error); });
+        } catch (error) {
+          fail(error);
+        }
+      };
+      subscriptions.push({ query, listener });
+      query.on('value', listener, fail);
+    }
+  } catch (error) {
+    fail(error);
+  }
+  return stop;
 };
+
+const subscribeToChatMessages = (...args) => subscribeToRoom('group', ...args);
+const subscribeToInternalDriverChat = (...args) => subscribeToRoom('internal', ...args);
 
 // ==================== READ RECEIPTS ====================
 
@@ -271,30 +209,8 @@ const getChatMessages = async (tourId, limit = 50, dbInstance) => {
     const db = dbInstance || resolveRealtimeDb();
     if (!db) return [];
 
-    const messagesRef = db.ref(`chats/${tourId}/messages`);
-    const snapshot = await messagesRef
-      .orderByChild('timestamp')
-      .limitToLast(limit)
-      .once('value');
-
-    const messages = [];
-    if (snapshot.exists()) {
-      snapshot.forEach((childSnapshot) => {
-        messages.push(normalizeMessageTimestamp({
-          id: childSnapshot.key,
-          ...childSnapshot.val(),
-        }));
-      });
-    }
-
-    // Sort messages by timestamp
-    messages.sort((a, b) => {
-      const aTs = a.timestampMs ?? parseTimestampToMillis(a.timestamp) ?? 0;
-      const bTs = b.timestampMs ?? parseTimestampToMillis(b.timestamp) ?? 0;
-      return aTs - bTs;
-    });
-
-    return messages;
+    const result = await getChatMessagesPage({ tourId, limit, dbInstance: db });
+    return result.messages;
   } catch (error) {
     logChatEvent('error', 'chat_messages_fetch_failed', {
       tourId: typeof tourId === 'string' ? tourId.trim() : null,
@@ -330,7 +246,7 @@ const getChatMessageById = async ({
       return { success: true, message: null };
     }
 
-    let normalized = normalizeMessageTimestamp({ id: safeMessageId, ...raw });
+    let normalized = normalizeStoredMessage(safeMessageId, raw);
     let [message] = normalizeChatScope(scope) === 'group'
       ? await hydrateGroupPhotoMessages(tourId, [normalized], resolveGroupPhotoMediaFn, { isCurrent, timeoutMs: mediaTimeoutMs })
       : [normalized];
@@ -339,7 +255,7 @@ const getChatMessageById = async ({
       const current = await boundedNetworkDecision(() => db.ref(messagePath).once('value'), mediaTimeoutMs || 8000);
       if (!isCurrent()) return { success: false, message: null, error: 'Message scope changed' };
       if (!current?.exists?.()) return { success: true, message: null };
-      const latest = normalizeMessageTimestamp({ id: safeMessageId, ...current.val() });
+      const latest = normalizeStoredMessage(safeMessageId, current.val());
       if (latest.deleted || latest.isDeleted || latest.photoId !== normalized.photoId) message = photoPlaceholders([latest], 'retryable')[0];
       else message = { ...latest, imageUrl: message.imageUrl, thumbnailUrl: message.thumbnailUrl, mediaState: message.mediaState };
     }
@@ -364,6 +280,9 @@ const getChatMessagesPage = async ({
   beforeTimestamp = null,
   beforeMessageId = null,
   limit = DEFAULT_PAGE_MESSAGE_LIMIT,
+  isCurrent = () => true,
+  timeoutMs = 8000,
+  resolveGroupPhotoMediaFn,
   dbInstance,
 } = {}) => {
   try {
@@ -371,36 +290,30 @@ const getChatMessagesPage = async ({
     if (!db) return { success: false, error: 'Realtime database unavailable', messages: [] };
 
     const safeLimit = normalizeMessageLimit(limit, DEFAULT_PAGE_MESSAGE_LIMIT);
-    const overfetchLimit = safeLimit + 2;
-    const messagePath = getChatMessagesPath(tourId, scope);
-    const messagesRef = db.ref(messagePath);
-    const messagesQuery = buildTimestampQuery(messagesRef, {
-      limit: overfetchLimit,
-      beforeTimestamp,
-    });
-
-    const snapshot = await messagesQuery.once('value');
-    const allMessages = readMessagesFromSnapshot(snapshot);
-    const cursorMs = parseTimestampToMillis(beforeTimestamp);
     const hasCursor = beforeTimestamp !== null && beforeTimestamp !== undefined;
-
-    const olderMessages = hasCursor
-      ? allMessages.filter((message) => {
-        if (!message || message.id === beforeMessageId) return false;
-        const messageMs = message.timestampMs ?? parseTimestampToMillis(message.timestamp);
-        if (!Number.isFinite(cursorMs) || !Number.isFinite(messageMs)) {
-          return message.id !== beforeMessageId;
-        }
-        return messageMs <= cursorMs;
-      })
-      : allMessages;
-
-    let pageMessages = olderMessages.length > safeLimit
-      ? olderMessages.slice(olderMessages.length - safeLimit)
-      : olderMessages;
+    const cursorMs = parseTimestampToMillis(beforeTimestamp);
+    if (hasCursor && !Number.isFinite(cursorMs)) throw new Error('Invalid chat history cursor');
+    const ref = db.ref(getChatMessagesPath(tourId, scope));
+    // endAt is inclusive. Reserve one row for the cursor and another for hasMore.
+    const queries = timestampWindows(ref, {
+      limit: safeLimit, beforeTimestamp, beforeMessageId, overfetch: 2,
+    });
+    const windows = await boundedNetworkDecision(() => Promise.all(queries.map(async query =>
+      readMessagesFromSnapshot(await query.once('value')))), timeoutMs);
+    if (!isCurrent()) throw new Error('Message scope changed');
+    const olderMessages = combineWindows(windows).filter(message => {
+      if (!hasCursor) return true;
+      if (message.id === beforeMessageId || !Number.isFinite(message.timestampMs)) return false;
+      return message.timestampMs < cursorMs
+        || (message.timestampMs === cursorMs && (!beforeMessageId || message.id < beforeMessageId));
+    });
+    let pageMessages = olderMessages.slice(-safeLimit);
     if (normalizeChatScope(scope) === 'group') {
-      pageMessages = await hydrateGroupPhotoMessages(tourId, pageMessages);
+      pageMessages = await hydrateGroupPhotoMessages(tourId, pageMessages, resolveGroupPhotoMediaFn, {
+        isCurrent, timeoutMs,
+      });
     }
+    if (!isCurrent()) throw new Error('Message scope changed');
     const nextCursor = pageMessages.length > 0
       ? {
         beforeTimestamp: pageMessages[0].timestampRaw ?? pageMessages[0].timestamp,

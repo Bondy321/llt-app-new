@@ -25,6 +25,7 @@ const {
 
 const {
   getQueuedActions,
+  matchesChatRoom,
   updateAction,
   removeAction,
 } = require('./offlineQueueService');
@@ -118,7 +119,7 @@ const hasReplayHandler = (action, services = {}) => {
   return false;
 };
 
-const replayQueue = async ({ db, services = {}, scope = runtimeState.activeSessionScope, attemptTimeoutMs = 15000 } = {}) => {
+const replayQueue = async ({ db, services = {}, chatRoom, scope = runtimeState.activeSessionScope, attemptTimeoutMs = 15000 } = {}) => {
   const replayScope = normalizeSessionScope(scope);
   if (!replayScope) {
     logger.info('OfflineSync', 'Queue replay skipped without an active signed-in tour scope');
@@ -165,7 +166,7 @@ const replayQueue = async ({ db, services = {}, scope = runtimeState.activeSessi
       return RESPONSE.ok({ processed: 0, failed: 0, outcomes: [], heldForOtherSessions });
     }
 
-    const sortedQueue = [...queue].sort((a, b) => toSortableTimestampMs(a.createdAt) - toSortableTimestampMs(b.createdAt));
+    const sortedQueue = queue.filter(action => matchesChatRoom(action, chatRoom)).sort((a, b) => toSortableTimestampMs(a.createdAt) - toSortableTimestampMs(b.createdAt));
     let processedActionIds = await getProcessedActionIds();
     let processed = 0;
     let failed = 0;

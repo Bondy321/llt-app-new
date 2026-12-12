@@ -1,13 +1,18 @@
 // screens/ChatScreen.js - Premium Chat Experience
 import { useEffect } from 'react';
+import useChatDraft from './useChatDraft';
 import { subscribeToTypingIndicators, subscribeToPresence } from '../../services/chatService';
 export default function useChatPersistenceLifecycle(context, late) {
   const {
     chatScope,
     draftStorage,
     draftStorageKey,
-    inputText,
     markActiveChatRead,
+    chatLoadError,
+    isSearchOpen,
+    loading,
+    isConnected,
+    subscriptionRevision,
     statusActorId,
     setDraftRestored,
     setInputText,
@@ -18,50 +23,8 @@ export default function useChatPersistenceLifecycle(context, late) {
     tourId,
     uxHintStorage
   } = context;
-  // Restore persisted chat draft for this tour/user context
-  useEffect(() => {
-    let active = true;
-    if (!draftStorageKey) {
-      setInputText('');
-      setDraftRestored(false);
-      return;
-    }
-    setDraftRestored(false);
-    const restoreDraft = async () => {
-      try {
-        const savedDraft = await draftStorage.getItemAsync(draftStorageKey);
-        if (!active || typeof savedDraft !== 'string') return;
-        if (savedDraft.trim().length > 0) {
-          setInputText(savedDraft);
-          setDraftRestored(true);
-        } else {
-          setInputText('');
-          setDraftRestored(false);
-        }
-      } catch (_error) {
-        setInputText('');
-        setDraftRestored(false);
-      }
-    };
-    restoreDraft();
-    return () => {
-      active = false;
-    };
-  }, [draftStorage, draftStorageKey, setDraftRestored, setInputText]);
-
-  // Persist draft while the user is typing
-  // Persist draft while the user is typing
-  useEffect(() => {
-    if (!draftStorageKey) return;
-    const timeout = setTimeout(() => {
-      if (inputText.trim().length === 0) {
-        draftStorage.deleteItemAsync(draftStorageKey);
-      } else {
-        draftStorage.setItemAsync(draftStorageKey, inputText);
-      }
-    }, 200);
-    return () => clearTimeout(timeout);
-  }, [draftStorage, draftStorageKey, inputText]);
+  const draft = useChatDraft({ draftStorage, draftStorageKey, setDraftRestored, setInputText });
+  Object.assign(late.current, { draft });
   useEffect(() => {
     let active = true;
     if (!swipeReplyHintStorageKey) {
@@ -83,31 +46,32 @@ export default function useChatPersistenceLifecycle(context, late) {
     };
   }, [setShowSwipeReplyHint, swipeReplyHintStorageKey, uxHintStorage]);
 
-  // Mark chat as read when screen opens with a valid user/tour context
-  // Mark chat as read when screen opens with a valid user/tour context
   useEffect(() => {
     markActiveChatRead();
-  }, [markActiveChatRead]);
+  }, [markActiveChatRead, chatLoadError, isSearchOpen, loading]);
 
-  // Subscribe to typing indicators
-  // Subscribe to typing indicators
   useEffect(() => {
-    if (!tourId || !statusActorId) return;
-    const unsubscribe = subscribeToTypingIndicators(tourId, statusActorId, setTypingUsers, undefined, {
-      scope: chatScope
-    });
-    return () => unsubscribe();
-  }, [chatScope, tourId, statusActorId, setTypingUsers]);
+    let active = true;
+    const reset = () => { if (active) setTypingUsers([]); };
+    reset();
+    if (!tourId || !statusActorId || !isConnected) return undefined;
+    const unsubscribe = subscribeToTypingIndicators(tourId, statusActorId, users => {
+      if (active) setTypingUsers(users);
+    }, undefined, { scope: chatScope, onError: reset });
+    return () => { active = false; unsubscribe(); };
+  }, [chatScope, tourId, statusActorId, setTypingUsers, isConnected, subscriptionRevision]);
 
-  // Subscribe to presence
-  // Subscribe to presence
   useEffect(() => {
-    if (!tourId) return;
-    const unsubscribe = subscribeToPresence(tourId, setPresenceInfo, undefined, {
-      scope: chatScope
-    });
-    return () => unsubscribe();
-  }, [chatScope, setPresenceInfo, tourId]);
-  Object.assign(late.current, {});
+    let active = true;
+    const reset = () => {
+      if (active) setPresenceInfo({ onlineCount: 0, totalCount: 0, users: [] });
+    };
+    reset();
+    if (!tourId || !isConnected) return undefined;
+    const unsubscribe = subscribeToPresence(tourId, info => {
+      if (active) setPresenceInfo(info);
+    }, undefined, { scope: chatScope, onError: reset });
+    return () => { active = false; unsubscribe(); };
+  }, [chatScope, setPresenceInfo, tourId, isConnected, subscriptionRevision]);
   return {};
 }

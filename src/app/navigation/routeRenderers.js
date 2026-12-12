@@ -131,8 +131,9 @@ const renderGroupPhotobook = (context) => (
 );
 
 const renderItinerary = (context) => {
-  const isDriver = context.screenParams.isDriver
-    || (context.bookingData?.id && context.bookingData.id.startsWith('D-'));
+  const isDriver = context.canonicalIdentity?.principalType
+    ? context.canonicalIdentity.principalType === 'driver'
+    : context.isDriverSession === true || context.bookingData?.id?.startsWith('D-');
   return (
     <ItineraryScreen
       {...commonScreenProps(context)}
@@ -162,11 +163,11 @@ const renderChat = (context) => {
   // A notification may switch between team and group chat without leaving
   // Chat. Keep compose text, replies, images and message state in one thread.
   const threadKey = JSON.stringify([context.appSession?.sessionId, context.canonicalIdentity?.principalId,
-    chatTourId, context.screenParams.internalDriverChat === true]);
+    context.canonicalIdentity?.authUid, chatTourId, context.screenParams.internalDriverChat === true]);
   const isDriver = context.screenParams.isDriver
     || (context.bookingData?.id && context.bookingData.id.startsWith('D-'));
   const effectiveBookingData = isDriver
-    ? { isDriver: true, passengerNames: [context.screenParams.driverName || context.bookingData?.name || 'Driver'] }
+    ? { isDriver: true, passengerNames: [context.bookingData?.name || context.screenParams.driverName || 'Driver'] }
     : { ...(context.bookingData || {}) };
   return (
     <ChatScreen

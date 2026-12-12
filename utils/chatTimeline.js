@@ -17,17 +17,16 @@ const getMessageSenderKey = (message = {}) => {
   if (typeof message.senderId === 'string' && message.senderId.trim()) {
     return message.senderId.trim();
   }
-  if (typeof message.senderName === 'string' && message.senderName.trim()) {
-    return message.senderName.trim();
-  }
-  return 'unknown';
+  return null;
 };
 
 const sameCluster = (message, comparison, options = {}) => {
-  if (!message || !comparison) return false;
+  if (!message || !comparison || message.deleted || comparison.deleted) return false;
+  if (message.messageType === 'ADMIN_BROADCAST' || comparison.messageType === 'ADMIN_BROADCAST') return false;
   const clusterWindowMs = options.clusterWindowMs || DEFAULT_CLUSTER_WINDOW_MS;
   if (Boolean(message.isDriver) !== Boolean(comparison.isDriver)) return false;
-  if (getMessageSenderKey(message) !== getMessageSenderKey(comparison)) return false;
+  const key = getMessageSenderKey(message);
+  if (!key || key !== getMessageSenderKey(comparison)) return false;
 
   const messageMs = getMessageTimestampMs(message);
   const comparisonMs = getMessageTimestampMs(comparison);
@@ -37,24 +36,10 @@ const sameCluster = (message, comparison, options = {}) => {
 };
 
 const shouldShowSenderForMessage = (message, previousMessage, options = {}) => {
-  if (!message || options.isOwnMessage) return false;
+  if (!message || message.deleted || options.isOwnMessage) return false;
   if (!previousMessage) return true;
   if (options.previousIsOwnMessage) return true;
   return !sameCluster(message, previousMessage, options);
-};
-
-const getClusterPosition = ({ message, previousMessage, nextMessage, isOwnMessage, previousIsOwnMessage, nextIsOwnMessage }) => {
-  const joinsPrevious = Boolean(previousMessage)
-    && isOwnMessage === previousIsOwnMessage
-    && sameCluster(message, previousMessage);
-  const joinsNext = Boolean(nextMessage)
-    && isOwnMessage === nextIsOwnMessage
-    && sameCluster(message, nextMessage);
-
-  if (joinsPrevious && joinsNext) return 'middle';
-  if (joinsPrevious) return 'last';
-  if (joinsNext) return 'first';
-  return 'single';
 };
 
 const getMessageAliases = (message = {}) => {
@@ -70,8 +55,30 @@ const sortMessagesAscending = (messages = []) => [...messages].sort((a, b) => {
   const aMs = getMessageTimestampMs(a) ?? 0;
   const bMs = getMessageTimestampMs(b) ?? 0;
   if (aMs !== bMs) return aMs - bMs;
-  return String(a?.id || '').localeCompare(String(b?.id || ''));
+  const aId = String(a?.id || '');
+  const bId = String(b?.id || '');
+  return aId < bId ? -1 : aId > bId ? 1 : 0;
 });
+
+const isPendingMessage = (message) => ['sending', 'queued', 'failed'].includes(message?.status);
+
+const reconcileMessage = (previous, incoming) => {
+  // A delayed local acknowledgement must never undo a deletion or confirmed delivery.
+  if (incoming.deleted) return incoming;
+  if (previous.deleted || (['sent', 'delivered'].includes(previous.status) && isPendingMessage(incoming))) {
+    return previous;
+  }
+  // A new signing attempt may replace an expired preview. Never retain its URI
+  // after a failed refresh, or reuse another photo's content behind a placeholder.
+  if (incoming.type === 'image' && incoming.photoId && !incoming.imageUrl) {
+    if (incoming.mediaState === 'loading' && previous.photoId === incoming.photoId
+      && previous.mediaState === 'ready' && previous.imageUrl) {
+      return { ...incoming, imageUrl: previous.imageUrl, thumbnailUrl: previous.thumbnailUrl, mediaState: 'ready' };
+    }
+    return incoming;
+  }
+  return { ...previous, ...incoming };
+};
 
 const mergeMessagesById = (existingMessages = [], incomingMessages = []) => {
   const merged = [];
@@ -84,10 +91,7 @@ const mergeMessagesById = (existingMessages = [], incomingMessages = []) => {
 
     if (existingIndex) {
       const targetIndex = aliasToIndex.get(existingIndex);
-      merged[targetIndex] = {
-        ...merged[targetIndex],
-        ...message,
-      };
+      merged[targetIndex] = reconcileMessage(merged[targetIndex], message);
       getMessageAliases(merged[targetIndex]).forEach((alias) => aliasToIndex.set(alias, targetIndex));
       return;
     }
@@ -105,7 +109,7 @@ const mergeMessagesById = (existingMessages = [], incomingMessages = []) => {
 
 const getOldestMessageCursor = (messages = []) => {
   const sorted = sortMessagesAscending(messages);
-  const oldest = sorted.find((message) => message && typeof message === 'object');
+  const oldest = sorted.find((message) => message?.id && !isPendingMessage(message));
   if (!oldest?.id) return null;
 
   return {
@@ -120,7 +124,6 @@ const formatChatTimestamp = (timestamp) => {
   return new Date(timestampMs).toLocaleTimeString([], {
     hour: '2-digit',
     minute: '2-digit',
-    hour12: true,
   });
 };
 
@@ -131,7 +134,7 @@ const resolveOwnership = (message, isMessageOwned) => {
 };
 
 const buildChatTimelineItems = (messages = [], options = {}) => {
-  const sortedMessages = sortMessagesAscending(Array.isArray(messages) ? messages : []);
+  const sortedMessages = sortMessagesAscending(Array.isArray(messages) ? messages.filter(message => message && typeof message === 'object') : []);
   const lastSeenMs = parseTimestampMs(options.lastSeenTimestamp);
   const isMessageOwned = options.isMessageOwned;
   const items = [];
@@ -148,7 +151,7 @@ const buildChatTimelineItems = (messages = [], options = {}) => {
     if (messageDate !== currentDate) {
       items.push({
         type: 'date',
-        id: `date-${messageDate}-${messageMs ?? message?.id ?? index}`,
+        id: `date-${messageDate}`,
         date: messageMs ?? message?.timestamp ?? null,
       });
       currentDate = messageDate;
@@ -156,6 +159,7 @@ const buildChatTimelineItems = (messages = [], options = {}) => {
 
     if (
       !unreadInjected
+      && !message.deleted
       && !isOwnMessage
       && Number.isFinite(lastSeenMs)
       && Number.isFinite(messageMs)
@@ -165,29 +169,22 @@ const buildChatTimelineItems = (messages = [], options = {}) => {
       unreadInjected = true;
     }
 
-    const previousMessage = sortedMessages[index - 1] || null;
-    const nextMessage = sortedMessages[index + 1] || null;
-    const previousIsOwnMessage = resolveOwnership(previousMessage, isMessageOwned);
-    const nextIsOwnMessage = resolveOwnership(nextMessage, isMessageOwned);
-
+    // Join only adjacent message rows. Dates, unread boundaries and tombstones
+    // need a fresh visible sender even when the same person speaks again.
+    const previous = items[items.length - 1];
+    const joinsPrevious = previous?.type === 'message'
+      && previous.presentation.isOwnMessage === isOwnMessage && sameCluster(message, previous.data);
+    if (joinsPrevious) {
+      previous.presentation.clusterPosition = previous.presentation.clusterPosition === 'last' ? 'middle' : 'first';
+    }
     items.push({
       type: 'message',
       id: message?.id ? `message-${message.id}` : `message-${index}`,
       data: message,
       presentation: {
         isOwnMessage,
-        showSender: shouldShowSenderForMessage(message, previousMessage, {
-          isOwnMessage,
-          previousIsOwnMessage,
-        }),
-        clusterPosition: getClusterPosition({
-          message,
-          previousMessage,
-          nextMessage,
-          isOwnMessage,
-          previousIsOwnMessage,
-          nextIsOwnMessage,
-        }),
+        showSender: !isOwnMessage && !joinsPrevious && !message.deleted,
+        clusterPosition: joinsPrevious ? 'last' : 'single',
       },
     });
   });
@@ -195,7 +192,13 @@ const buildChatTimelineItems = (messages = [], options = {}) => {
   return items;
 };
 
+const shouldShowUnreadJump = (unreadIndex, visibleIndices) => (
+  unreadIndex >= 0 && visibleIndices.length > 0 && !visibleIndices.includes(unreadIndex)
+);
+
 module.exports = {
+  shouldShowUnreadJump,
+  isPendingMessage,
   DEFAULT_CLUSTER_WINDOW_MS,
   buildChatTimelineItems,
   formatChatTimestamp,

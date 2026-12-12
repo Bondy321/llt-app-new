@@ -46,6 +46,7 @@ export default function useChatIdentity(context, late) {
   const chatQueueActionTypes = useMemo(() => new Set(internalDriverChat ? ['INTERNAL_CHAT_MESSAGE'] : ['CHAT_MESSAGE', 'PHOTO_UPLOAD']), [internalDriverChat]);
   const summarizeChatQueueActions = useCallback((actions = []) => (Array.isArray(actions) ? actions : []).reduce((summary, action) => {
     if (!chatQueueActionTypes.has(action?.type) || action?.status === 'completed') return summary;
+    if (action.type === 'PHOTO_UPLOAD' && (!action.payload?.chatMessage || action.payload.visibility !== 'group')) return summary;
     if (action.status === 'uploading' || action.status === 'syncing') summary.syncing += 1;else if (action.status === 'failed') summary.failed += 1;else summary.pending += 1;
     summary.total += 1;
     return summary;

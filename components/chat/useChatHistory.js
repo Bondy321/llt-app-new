@@ -1,133 +1,88 @@
-// screens/ChatScreen.js - Premium Chat Experience
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { getChatMessagesPage } from '../../services/chatService';
-import offlineSyncService from '../../services/offlineSyncService';
-import * as chatService from '../../services/chatService';
-import * as photoService from '../../services/photoService';
-import { getOldestMessageCursor, mergeMessagesById, formatChatTimestamp, CHAT_PAGE_MESSAGE_LIMIT } from "./chatShared";
+import { mergeMessagesById, formatChatTimestamp, CHAT_PAGE_MESSAGE_LIMIT } from './chatShared';
+
 export default function useChatHistory(context, late) {
   const {
-    chatQueueScope,
-    currentScrollYRef,
-    getChatQueueStats,
-    internalDriverChat,
-    isConnected,
-    listContentHeightRef,
-    loadingOlderMessages,
-    messages,
-    preserveScrollAfterPrependRef,
-    refreshQueueStats,
-    setHasMoreHistory,
-    setLoadingOlderMessages,
-    setMessages,
-    setRefreshing,
-    showQueueSyncOutcome,
-    showSyncBanner,
-    showTransientFeedback,
-    tourId
+    chatRoomKey, currentScrollYRef, handleManualSync, historyCursorRef, internalDriverChat,
+    isConnected, listContentHeightRef, preserveScrollAfterPrependRef, setHasMoreHistory,
+    setLoadingOlderMessages, setMessages, setRefreshing, showTransientFeedback, tourId,
   } = context;
-  // Handle refresh
+  const loadingPage = useRef(null);
+  const refreshingRef = useRef(null);
+  useEffect(() => {
+    setLoadingOlderMessages(false);
+    setRefreshing(false);
+    return () => {
+      loadingPage.current = null;
+      refreshingRef.current = null;
+      preserveScrollAfterPrependRef.current = null;
+    };
+  }, [chatRoomKey, isConnected, preserveScrollAfterPrependRef, setLoadingOlderMessages, setRefreshing]);
+
   const handleRefresh = useCallback(async () => {
+    if (refreshingRef.current) return;
+    const request = {};
+    refreshingRef.current = request;
     setRefreshing(true);
     try {
-      const beforeStats = await getChatQueueStats();
-      if (!isConnected) {
-        showSyncBanner({
-          contract: offlineSyncService.UNIFIED_SYNC_STATES.OFFLINE_NO_NETWORK,
-          outcomeText: beforeStats.total > 0 ? `${beforeStats.total} chat item${beforeStats.total === 1 ? '' : 's'} safely queued` : 'Showing the latest messages saved on this device',
-          autoDismissMs: 5500
-        });
-        return;
-      }
-      const replayResult = await offlineSyncService.replayQueue({
-        services: internalDriverChat ? {
-          chatService
-        } : {
-          chatService,
-          photoService
-        },
-        scope: chatQueueScope || undefined
-      });
-      const afterStats = await refreshQueueStats();
-      showQueueSyncOutcome({
-        replayResult,
-        beforeStats,
-        afterStats
-      });
-    } catch (error) {
-      showQueueSyncOutcome({
-        replayResult: {
-          success: false,
-          error: error?.message || 'Unable to refresh chat right now.'
-        },
-        fallbackErrorMessage: 'Unable to refresh chat right now.'
-      });
+      await handleManualSync();
     } finally {
-      setRefreshing(false);
+      if (refreshingRef.current === request) {
+        refreshingRef.current = null;
+        setRefreshing(false);
+      }
     }
-  }, [chatQueueScope, getChatQueueStats, internalDriverChat, isConnected, refreshQueueStats, setRefreshing, showQueueSyncOutcome, showSyncBanner]);
+  }, [handleManualSync, setRefreshing]);
+
   const handleLoadOlderMessages = useCallback(async () => {
-    if (!tourId || loadingOlderMessages || messages.length === 0) return;
-    const cursor = getOldestMessageCursor(messages);
-    if (!cursor) {
-      setHasMoreHistory(false);
+    const cursor = historyCursorRef.current;
+    if (!tourId || loadingPage.current || !cursor) return;
+    const warn = message => showTransientFeedback({ type: 'warning', icon: 'cloud-alert-outline', message });
+    if (!isConnected) {
+      warn('Reconnect to load earlier messages.');
       return;
     }
-    preserveScrollAfterPrependRef.current = {
-      previousContentHeight: listContentHeightRef.current,
-      previousScrollY: currentScrollYRef.current
-    };
+    const request = {};
+    loadingPage.current = request;
+    const isCurrent = () => loadingPage.current === request && historyCursorRef.current === cursor;
     setLoadingOlderMessages(true);
     try {
       const result = await getChatMessagesPage({
-        tourId,
-        scope: internalDriverChat ? 'internal' : 'group',
-        beforeTimestamp: cursor.beforeTimestamp,
-        beforeMessageId: cursor.beforeMessageId,
-        limit: CHAT_PAGE_MESSAGE_LIMIT
+        tourId, scope: internalDriverChat ? 'internal' : 'group',
+        beforeTimestamp: cursor.beforeTimestamp, beforeMessageId: cursor.beforeMessageId,
+        limit: CHAT_PAGE_MESSAGE_LIMIT, isCurrent,
       });
-      if (!result?.success) {
-        preserveScrollAfterPrependRef.current = null;
-        showTransientFeedback({
-          type: 'warning',
-          icon: 'cloud-alert-outline',
-          message: 'Older messages could not be loaded right now.'
-        });
-        return;
+      if (!isCurrent()) return;
+      if (!result?.success) throw new Error('History unavailable');
+      const page = result.messages || [];
+      const next = result.nextCursor;
+      const hasMore = Boolean(result.hasMore && next && next.beforeMessageId !== cursor.beforeMessageId);
+      historyCursorRef.current = hasMore ? { ...next, paged: true } : null;
+      setHasMoreHistory(hasMore);
+      if (!page.length) return;
+      // Sample the current viewport after the fetch, not at tap time. Loading
+      // indicators and live messages can change the dimensions while waiting.
+      const existing = new Set(late.current.messages.map(row => row.id));
+      if (page.some(row => !existing.has(row.id))) {
+        preserveScrollAfterPrependRef.current = {
+          previousContentHeight: listContentHeightRef.current,
+          previousScrollY: currentScrollYRef.current
+        };
       }
-      setHasMoreHistory(Boolean(result.hasMore));
-      if (Array.isArray(result.messages) && result.messages.length > 0) {
-        setMessages(prevMessages => mergeMessagesById(result.messages, prevMessages));
-      } else {
-        preserveScrollAfterPrependRef.current = null;
-      }
-    } catch (_error) {
-      preserveScrollAfterPrependRef.current = null;
-      showTransientFeedback({
-        type: 'warning',
-        icon: 'cloud-alert-outline',
-        message: 'Older messages could not be loaded right now.'
-      });
+      setMessages(previous => mergeMessagesById(page, previous));
+    } catch {
+      if (isCurrent()) warn('Could not load earlier messages. Please try again.');
     } finally {
-      setLoadingOlderMessages(false);
+      if (loadingPage.current === request) {
+        loadingPage.current = null;
+        setLoadingOlderMessages(false);
+      }
     }
-  }, [currentScrollYRef, internalDriverChat, listContentHeightRef, loadingOlderMessages, messages, preserveScrollAfterPrependRef, setHasMoreHistory, setLoadingOlderMessages, setMessages, showTransientFeedback, tourId]);
+  }, [currentScrollYRef, historyCursorRef, internalDriverChat, isConnected, late, listContentHeightRef,
+    preserveScrollAfterPrependRef, setHasMoreHistory, setLoadingOlderMessages, setMessages, showTransientFeedback, tourId]);
 
-  // Format time helper
-  // Format time helper
-  const formatTime = useCallback(timestamp => {
-    return formatChatTimestamp(timestamp);
-  }, []);
-
-  // Parse message text for links
-  Object.assign(late.current, {
-    handleRefresh,
-    handleLoadOlderMessages,
-    formatTime
-  });
-  return {
-    handleRefresh,
-    handleLoadOlderMessages,
-    formatTime
-  };
+  const formatTime = useCallback(timestamp => formatChatTimestamp(timestamp), []);
+  Object.assign(late.current, { handleRefresh, handleLoadOlderMessages, formatTime });
+  return { handleRefresh, handleLoadOlderMessages, formatTime };
 }

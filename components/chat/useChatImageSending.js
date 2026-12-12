@@ -1,5 +1,5 @@
 // screens/ChatScreen.js - Premium Chat Experience
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import * as Haptics from '../../services/hapticsService';
 import offlineSyncService from '../../services/offlineSyncService';
 import * as chatService from '../../services/chatService';
@@ -35,8 +35,15 @@ export default function useChatImageSending(context, late) {
     traceChatImageSend,
     userName
   } = context;
+  const active = useRef(false);
+  const busy = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+
   const handleSendImage = useCallback(async imageUri => {
-    if (!imageUri || isImageUploading) return;
+    if (!active.current || busy.current || !imageUri || isImageUploading) return;
     if (internalDriverChat) {
       setShowAttachmentMenu(false);
       showTransientFeedback({
@@ -46,6 +53,7 @@ export default function useChatImageSending(context, late) {
       });
       return;
     }
+    busy.current = true;
     const previousAttempt = imageSendAttemptRef.current;
     const imageMessageId = previousAttempt?.imageUri === imageUri ? previousAttempt.messageId : `img_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
     const photoJobId = `chat_photo_upload_${imageMessageId}`;
@@ -77,6 +85,7 @@ export default function useChatImageSending(context, late) {
       const optimized = await optimizeSourcePhotoForUpload({
         uri: imageUri
       });
+      if (!active.current) return;
       const optimisticMessage = {
         id: imageMessageId,
         idempotencyKey: imageMessageId,
@@ -141,13 +150,19 @@ export default function useChatImageSending(context, late) {
         throw new Error('CHAT_PHOTO_QUEUE_FAILED');
       }
       queuedActionCreated = true;
-      await refreshQueueStats();
-      if (!isConnected) {
-        setImageSendState({
-          status: 'queued',
-          message: 'Photo saved on this device and will send when you are online.',
-          retryUri: null
+      imageSendAttemptRef.current = null;
+      if (!active.current) return;
+      // After the durable handoff the queue owns retries and bubble status.
+      // Avoid retaining a stale 'queued' banner after automatic reconnect.
+      const showQueued = () => {
+        setImageSendState({ status: 'idle' });
+        showTransientFeedback({
+          icon: 'clock-outline',
+          message: isConnected ? 'Your photo is queued for sending.' : 'Photo queued until you reconnect.'
         });
+      };
+      if (!isConnected) {
+        showQueued();
         traceChatImageSend('queued_offline', {
           messageIdMasked: maskIdentifier(imageMessageId)
         });
@@ -160,18 +175,19 @@ export default function useChatImageSending(context, late) {
         retryUri: imageUri
       });
       const replayResult = await offlineSyncService.replayQueue({
+        chatRoom: 'group',
         services: {
-          chatService,
+          chatService: { sendImageMessage: chatService.sendImageMessage },
           photoService
         },
         scope: chatQueueScope || undefined
       });
       const outcome = replayResult?.data?.outcomes?.find(entry => entry.actionId === photoJobId);
-      await refreshQueueStats();
+      if (!active.current) return;
       if (replayResult?.success && outcome?.success) {
         setMessages(current => current.map(message => message.id === imageMessageId ? {
           ...message,
-          status: 'delivered'
+          status: 'sent'
         } : message));
         setImageSendState({
           status: 'success',
@@ -193,17 +209,20 @@ export default function useChatImageSending(context, late) {
         });
         return;
       }
-      setImageSendState({
-        status: 'queued',
-        message: 'Photo is safely queued and will retry automatically.',
-        retryUri: null
-      });
+      const stats = await refreshQueueStats();
+      if (!active.current) return;
+      if (stats.failed > 0) {
+        setImageSendState({ status: 'idle' });
+        showTransientFeedback({ type: 'warning', message: 'Some messages could not be sent. Use sync to retry.' });
+      } else if (stats.pending || stats.syncing) showQueued();
+      else setImageSendState({ status: 'idle' });
       traceChatImageSend('replay_deferred', {
         messageIdMasked: maskIdentifier(imageMessageId),
         replaySuccess: Boolean(replayResult?.success),
         outcomeSkipped: Boolean(outcome?.skipped)
       });
     } catch (error) {
+      if (!active.current) return;
       traceChatImageSend('send_failed', {
         stage: imageSendStage,
         queuedActionCreated,
@@ -213,16 +232,19 @@ export default function useChatImageSending(context, late) {
       if (!queuedActionCreated) {
         setMessages(current => current.filter(message => message.id !== imageMessageId));
       }
-      setImageSendState(queuedActionCreated ? {
-        status: 'queued',
-        message: 'Photo is safely queued and will retry automatically.',
-        retryUri: null
-      } : {
+      if (queuedActionCreated) {
+        setImageSendState({ status: 'idle' });
+        showTransientFeedback({ type: 'warning', message: 'Photo queued. Use sync to check its progress.' });
+        return;
+      }
+      setImageSendState({
         status: 'failed',
         message: error?.message === 'CHAT_IDENTITY_NOT_READY' ? 'Your chat identity is still syncing. Try again in a moment.' : 'Photo could not be prepared. Try again.',
         retryUri: imageUri
       });
-      if (!queuedActionCreated) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    } finally {
+      busy.current = false;
     }
   }, [authUid, buildChatSenderInfo, canonicalIdentity?.principalType, chatQueueScope, clearImageSendResetTimeout, imageSendAttemptRef, imageSendResetTimeoutRef, internalDriverChat, isConnected, isDriver, isImageUploading, logSenderIdentityPath, passengerStableId, principalId, refreshQueueStats, requiresPassengerStableIdForWrites, scrollToBottom, setImageSendState, setMessages, setShowAttachmentMenu, showTransientFeedback, tourId, traceChatImageSend, userName]);
 

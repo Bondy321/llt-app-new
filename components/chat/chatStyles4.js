@@ -5,195 +5,6 @@ export default StyleSheet.create({
   swipeReplyFeedbackTextReady: {
     color: THEME.success
   },
-  catchUpCard: {
-    position: 'absolute',
-    bottom: 182,
-    right: SPACING.lg,
-    left: SPACING.lg,
-    backgroundColor: COLORS.white,
-    borderRadius: RADIUS.lg,
-    borderWidth: 1,
-    borderColor: `${COLORS.primaryBlue}20`,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    ...SHADOWS.md
-  },
-  catchUpCardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    marginBottom: 4
-  },
-  catchUpCardTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: COLORS.darkText
-  },
-  catchUpCardBody: {
-    fontSize: 12,
-    color: COLORS.secondaryText,
-    marginBottom: SPACING.xs
-  },
-  catchUpCardBodyStrong: {
-    fontWeight: '700',
-    color: COLORS.darkText
-  },
-  catchUpActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: SPACING.xs
-  },
-  catchUpButtonSecondary: {
-    borderWidth: 1,
-    borderColor: `${COLORS.primaryBlue}30`,
-    borderRadius: RADIUS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 6,
-    backgroundColor: `${COLORS.primaryBlue}08`
-  },
-  catchUpButtonSecondaryText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.primaryBlue
-  },
-  catchUpButtonPrimary: {
-    borderRadius: RADIUS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 6,
-    backgroundColor: COLORS.primaryBlue
-  },
-  catchUpButtonPrimaryText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.white
-  },
-  jumpToUnreadFab: {
-    position: 'absolute',
-    bottom: 132,
-    right: SPACING.lg,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.primaryBlue,
-    borderRadius: RADIUS.full,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    ...SHADOWS.md
-  },
-  jumpToUnreadFabText: {
-    color: COLORS.white,
-    fontSize: 13,
-    fontWeight: '700'
-  },
-  // Input Area
-  inputDock: {
-    backgroundColor: COLORS.white,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    ...SHADOWS.md
-  },
-  inputArea: {
-    paddingHorizontal: SPACING.md,
-    paddingTop: SPACING.sm,
-    backgroundColor: COLORS.white,
-    borderTopLeftRadius: RADIUS.xl,
-    borderTopRightRadius: RADIUS.xl
-  },
-  replyComposerCard: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: SPACING.xs,
-    borderWidth: 1,
-    borderColor: `${COLORS.primaryBlue}30`,
-    backgroundColor: COLORS.surfaceSecondary,
-    borderRadius: RADIUS.md,
-    paddingVertical: SPACING.xs,
-    paddingHorizontal: SPACING.sm,
-    gap: SPACING.xs
-  },
-  replyComposerAccent: {
-    width: 3,
-    alignSelf: 'stretch',
-    borderRadius: RADIUS.full,
-    backgroundColor: COLORS.primaryBlue
-  },
-  replyComposerBody: {
-    flex: 1,
-    minWidth: 0
-  },
-  replyComposerTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.primaryBlue
-  },
-  replyComposerPreview: {
-    marginTop: 1,
-    fontSize: 12,
-    color: COLORS.secondaryText
-  },
-  replyComposerClose: {
-    width: 30,
-    height: 30,
-    borderRadius: RADIUS.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.white,
-    borderWidth: 1,
-    borderColor: COLORS.border
-  },
-  draftBadge: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 8,
-    paddingHorizontal: 10
-  },
-  draftBadgeText: {
-    color: COLORS.primaryBlue,
-    fontSize: 12,
-    fontWeight: '600'
-  },
-  attachButton: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: RADIUS.full,
-    backgroundColor: `${COLORS.primaryBlue}08`
-  },
-  composerInputRow: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: SPACING.xs
-  },
-  textInput: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 44,
-    maxHeight: 120,
-    backgroundColor: COLORS.surfaceSecondary,
-    borderRadius: 22,
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: 10,
-    paddingTop: 12,
-    fontSize: 16,
-    color: COLORS.darkText,
-    borderWidth: 1,
-    borderColor: COLORS.border
-  },
-  sendButton: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  sendButtonDisabled: {
-    opacity: 0.5
-  },
-  // Attachment Menu
   attachmentMenu: {
     flexDirection: 'row',
     justifyContent: 'space-around',
@@ -224,27 +35,6 @@ export default StyleSheet.create({
     fontWeight: '500'
   },
   // Modals
-  reactionModalOverlay: {
-    flex: 1,
-    backgroundColor: COLORS.overlay,
-    justifyContent: 'center',
-    alignItems: 'center'
-  },
-  reactionPicker: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.white,
-    borderRadius: RADIUS.xl,
-    padding: SPACING.sm,
-    ...SHADOWS.lg,
-    borderWidth: 1,
-    borderColor: COLORS.border
-  },
-  reactionOption: {
-    padding: 10
-  },
-  reactionOptionEmoji: {
-    fontSize: 28
-  },
   actionMenuOverlay: {
     flex: 1,
     backgroundColor: COLORS.overlay,
@@ -301,6 +91,7 @@ export default StyleSheet.create({
     fontWeight: '500'
   },
   actionQuickReactionRow: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -308,8 +99,8 @@ export default StyleSheet.create({
     gap: SPACING.xs
   },
   actionQuickReaction: {
-    width: 42,
-    height: 42,
+    width: 44,
+    height: 44,
     borderRadius: 21,
     backgroundColor: THEME.surface,
     borderWidth: 1,
@@ -327,12 +118,6 @@ export default StyleSheet.create({
     paddingHorizontal: 10,
     gap: 14,
     borderRadius: RADIUS.md
-  },
-  actionMenuItemDanger: {
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    marginTop: 4,
-    paddingTop: 18
   },
   actionMenuText: {
     fontSize: 16,
@@ -353,5 +138,7 @@ export default StyleSheet.create({
     zIndex: 10,
     padding: 10
   },
-  fullScreenImage: {}
+  fullScreenImage: { width: '100%', height: '100%' },
+  viewerText: { fontSize: 16, fontWeight: '600', textAlign: 'center', color: COLORS.white },
+  viewerRetry: { padding: 20, margin: 20, borderRadius: 16, backgroundColor: COLORS.primaryBlue }
 });

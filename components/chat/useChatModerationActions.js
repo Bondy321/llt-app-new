@@ -10,6 +10,9 @@ export default function useChatModerationActions(context, late) {
     internalDriverChat,
     isDriver,
     muteSenderLocally,
+    setMutedSenderIds,
+    moderationStorage,
+    mutedSendersStorageKey,
     principalId,
     selectedMessage,
     setSelectedMessage,
@@ -49,8 +52,20 @@ export default function useChatModerationActions(context, late) {
     }]);
   }, [canonicalIdentity, muteSenderLocally, selectedMessage, setSelectedMessage, setShowActionMenu, showTransientFeedback]);
 
-  // Handle delete message
-  // Handle delete message
+  const handleUnmuteSenders = useCallback(() => {
+    Alert.alert('Unmute everyone in this chat?', 'Messages from muted senders will reappear on this device. Reported messages stay hidden.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Unmute', onPress: async () => {
+        try {
+          await moderationStorage.setItemAsync(mutedSendersStorageKey, '{}');
+          setMutedSenderIds({});
+          showTransientFeedback({ type: 'success', message: 'Senders unmuted.' });
+        } catch {
+          showTransientFeedback({ type: 'error', message: 'Could not save this change. Please try again.' });
+        }
+      } },
+    ]);
+  }, [moderationStorage, mutedSendersStorageKey, setMutedSenderIds, showTransientFeedback]);
   const handleDeleteMessage = useCallback(async () => {
     if (internalDriverChat) {
       setShowActionMenu(false);
@@ -62,7 +77,9 @@ export default function useChatModerationActions(context, late) {
       });
       return;
     }
-    if (selectedMessage) {
+    setShowActionMenu(false);
+    setSelectedMessage(null);
+    if (selectedMessage && isMessageOwnedByCurrentSession(selectedMessage, canonicalIdentity)) {
       const result = await deleteMessage(tourId, selectedMessage.id, principalId, isDriver);
       if (result.success) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -75,16 +92,16 @@ export default function useChatModerationActions(context, late) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       }
     }
-    setShowActionMenu(false);
-    setSelectedMessage(null);
-  }, [internalDriverChat, isDriver, principalId, selectedMessage, setSelectedMessage, setShowActionMenu, showTransientFeedback, tourId]);
+  }, [canonicalIdentity, internalDriverChat, isDriver, principalId, selectedMessage, setSelectedMessage, setShowActionMenu, showTransientFeedback, tourId]);
 
   // Handle refresh
   Object.assign(late.current, {
+    handleUnmuteSenders,
     handleMuteSender,
     handleDeleteMessage
   });
   return {
+    handleUnmuteSenders,
     handleMuteSender,
     handleDeleteMessage
   };

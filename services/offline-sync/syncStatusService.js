@@ -110,8 +110,8 @@ const buildQueueStats = (queue) => queue.reduce(
   { pending: 0, syncing: 0, failed: 0, total: queue.length },
 );
 
-const emitQueueState = async () => {
-  const queue = await getQueueRaw();
+const emitQueueState = async (persistedQueue) => {
+  const queue = persistedQueue || await getQueueRaw();
   listeners.forEach((subscription) => {
     try {
       const visibleQueue = filterActionsForScope(
@@ -216,7 +216,9 @@ const setQueueRaw = async (queue, options = {}) => {
       sample: pruneResult.queue.slice(0, 8).map(summarizeQueueActionForLog),
     });
     if (!options.silent) {
-      await emitQueueState();
+      // Publish the exact saved snapshot. A second, failing disk read must not
+      // turn a durable enqueue into a failed send and prompt a duplicate.
+      await emitQueueState(pruneResult.queue);
     }
     return RESPONSE.ok(pruneResult.queue);
   } catch (error) {

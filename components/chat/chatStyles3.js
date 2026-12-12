@@ -8,44 +8,11 @@ export default StyleSheet.create({
     fontWeight: '700'
   },
   searchHighlightSelf: {
-    backgroundColor: `${COLORS.white}50`,
-    color: COLORS.white
-  },
-  // Links
-  linkInMessage: {
-    color: COLORS.linkColor,
-    textDecorationLine: 'underline'
-  },
-  linkInMessageSelf: {
-    color: COLORS.lightBlueAccent
-  },
-  linkPreview: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: `${COLORS.primaryBlue}10`,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs + 2,
-    borderRadius: RADIUS.md,
-    marginTop: SPACING.sm,
-    gap: 6,
-    borderWidth: 1,
-    borderColor: `${COLORS.primaryBlue}20`
-  },
-  linkText: {
-    flex: 1,
-    color: COLORS.linkColor,
-    fontSize: 13
-  },
-  // Image Message
-  imageMessageContainer: {
-    borderRadius: RADIUS.md,
-    overflow: 'hidden',
-    marginVertical: 4
-  },
-  messageImage: {
-    borderRadius: RADIUS.md
+    backgroundColor: THEME.sync.warning.background,
+    color: THEME.sync.warning.foregroundMuted
   },
   emptyRetryButton: {
+    alignSelf: 'center',
     marginTop: SPACING.md,
     minHeight: 44,
     paddingHorizontal: SPACING.lg,
@@ -60,67 +27,12 @@ export default StyleSheet.create({
     color: COLORS.white,
     fontWeight: '700'
   },
-  imageLoading: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: COLORS.surfaceSecondary,
-    borderRadius: RADIUS.md
-  },
-  imageError: {
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: COLORS.surfaceSecondary,
-    borderRadius: RADIUS.md
-  },
-  imageErrorText: {
-    color: COLORS.secondaryText,
-    marginTop: 8,
-    fontSize: 13
-  },
-  // Reactions
-  reactionsContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    marginTop: 6,
-    gap: 4
-  },
-  reactionBubble: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.reactionBackground,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: `${COLORS.primaryBlue}12`
-  },
-  reactionBubbleActive: {
-    backgroundColor: `${COLORS.primaryBlue}20`,
-    borderColor: COLORS.primaryBlue
-  },
-  reactionEmoji: {
-    fontSize: 14
-  },
-  reactionCount: {
-    fontSize: 12,
-    color: COLORS.darkText,
-    marginLeft: 4,
-    fontWeight: '600'
-  },
-  reactionCountActive: {
-    color: COLORS.primaryBlue
-  },
   // Date Separator
   dateSeparator: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginVertical: SPACING.lg,
-    paddingHorizontal: SPACING.lg
+    marginTop: SPACING.md,
+    marginBottom: SPACING.xs
   },
   dateSeparatorLine: {
     flex: 1,
@@ -128,6 +40,7 @@ export default StyleSheet.create({
     backgroundColor: COLORS.border
   },
   dateSeparatorBadge: {
+    flexShrink: 1,
     backgroundColor: COLORS.white,
     paddingHorizontal: SPACING.md,
     paddingVertical: 4,
@@ -137,6 +50,7 @@ export default StyleSheet.create({
     borderColor: COLORS.border
   },
   dateSeparatorText: {
+    textAlign: 'center',
     fontSize: 12,
     color: COLORS.secondaryText,
     fontWeight: '600'
@@ -146,8 +60,8 @@ export default StyleSheet.create({
   unreadSeparator: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginVertical: SPACING.md,
-    paddingHorizontal: SPACING.lg
+    marginTop: SPACING.md,
+    marginBottom: SPACING.xs
   },
   unreadSeparatorLine: {
     flex: 1,
@@ -156,6 +70,7 @@ export default StyleSheet.create({
     opacity: 0.5
   },
   unreadSeparatorBadge: {
+    flexShrink: 1,
     backgroundColor: COLORS.coralMuted,
     borderWidth: 1,
     borderColor: COLORS.driverMessageBorder,
@@ -165,6 +80,7 @@ export default StyleSheet.create({
     marginHorizontal: SPACING.sm
   },
   unreadSeparatorText: {
+    textAlign: 'center',
     fontSize: 12,
     fontWeight: '700',
     color: '#9A3412'
@@ -198,139 +114,13 @@ export default StyleSheet.create({
     backgroundColor: COLORS.typingIndicator
   },
   typingText: {
+    flexShrink: 1,
     fontSize: 13,
     color: COLORS.typingIndicator,
     fontStyle: 'italic'
   },
-  // New Messages Banner
-  floatingJumpPill: {
-    position: 'absolute',
-    alignSelf: 'center',
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.newMessageBanner,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: RADIUS.full,
-    ...SHADOWS.md,
-    gap: 6,
-    borderWidth: 1,
-    borderColor: `${COLORS.coralAccent}70`
-  },
-  floatingJumpPillText: {
-    color: COLORS.white,
-    fontSize: 14,
-    fontWeight: '700'
-  },
-  floatingJumpCard: {
-    position: 'absolute',
-    right: SPACING.lg,
-    left: SPACING.lg,
-    backgroundColor: COLORS.white,
-    borderRadius: RADIUS.lg,
-    borderWidth: 1,
-    borderColor: `${COLORS.primaryBlue}20`,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    ...SHADOWS.md
-  },
-  floatingJumpHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs
-  },
-  floatingJumpTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: COLORS.darkText
-  },
-  floatingJumpBody: {
-    marginTop: 3,
-    fontSize: 12,
-    color: COLORS.secondaryText
-  },
-  floatingJumpActions: {
-    marginTop: SPACING.xs,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between'
-  },
-  floatingJumpActionText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.primaryBlue
-  },
-  floatingJumpLatest: {
-    borderRadius: RADIUS.full,
-    backgroundColor: `${COLORS.primaryBlue}10`,
-    borderWidth: 1,
-    borderColor: `${COLORS.primaryBlue}25`,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 5
-  },
-  floatingJumpLatestText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.primaryBlue
-  },
-  newMessagesBanner: {
-    position: 'absolute',
-    bottom: 80,
-    alignSelf: 'center',
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.newMessageBanner,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: RADIUS.full,
-    ...SHADOWS.md,
-    gap: 6,
-    borderWidth: 1,
-    borderColor: `${COLORS.coralAccent}70`
-  },
-  newMessagesBannerText: {
-    color: COLORS.white,
-    fontSize: 14,
-    fontWeight: '600'
-  },
-  reactionFeedbackBanner: {
-    marginHorizontal: SPACING.lg,
-    marginTop: SPACING.xs,
-    marginBottom: SPACING.xs,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    backgroundColor: THEME.error,
-    borderRadius: RADIUS.md,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    ...SHADOWS.sm
-  },
-  reactionFeedbackText: {
-    flex: 1,
-    color: COLORS.white,
-    fontSize: 12,
-    fontWeight: '600'
-  },
-  replyJumpFeedbackBanner: {
-    marginHorizontal: SPACING.lg,
-    marginBottom: SPACING.xs,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.primaryBlue,
-    borderRadius: RADIUS.md,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    ...SHADOWS.sm
-  },
-  replyJumpFeedbackText: {
-    flex: 1,
-    color: COLORS.white,
-    fontSize: 12,
-    fontWeight: '600'
-  },
   swipeReplyHint: {
+    minHeight: 44,
     marginHorizontal: SPACING.lg,
     marginTop: SPACING.sm,
     marginBottom: SPACING.xs,

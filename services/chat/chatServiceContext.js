@@ -38,7 +38,7 @@ const logger = loggerServiceModule?.default || loggerServiceModule;
 
 // ==================== CONSTANTS & CONFIGURATION ====================
 
-const MAX_MESSAGE_LENGTH = 10000;
+const { MAX_MESSAGE_LENGTH } = require('../../utils/chatComposer');
 const MAX_CAPTION_LENGTH = 500;
 const CHAT_MESSAGE_SCHEMA_VERSION = 2;
 const CHAT_MESSAGE_ID_MAX_LENGTH = 160;
@@ -251,9 +251,11 @@ const writeMessageOnce = async (messageRef, payloadForDb) => {
     throw new Error('Realtime database transaction support is required for chat delivery');
   }
 
+  // The screen owns the optimistic bubble. Speculative RTDB listener events
+  // would show a 'sent' tick before the server has accepted the transaction.
   const result = await messageRef.transaction((currentValue) => (
     currentValue === null || currentValue === undefined ? payloadForDb : undefined
-  ));
+  ), undefined, false);
   const storedMessage = result?.snapshot?.val?.();
 
   if (!storedMessage || typeof storedMessage !== 'object') {

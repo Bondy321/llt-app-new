@@ -1,80 +1,39 @@
-import { Platform, StyleSheet } from 'react-native';
+import { StyleSheet } from 'react-native';
 import COLORS from './chatTheme';
-import { RADIUS, SHADOWS, SPACING, COLORS as THEME } from "../../theme";
+import { RADIUS, SPACING, COLORS as THEME } from "../../theme";
 export default StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: COLORS.chatScreenBackground
   },
+  unavailable: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28, gap: 12 },
+  unavailableTitle: { fontSize: 21, fontWeight: '700', color: COLORS.darkText },
+  unavailableBody: { fontSize: 16, textAlign: 'center', color: COLORS.secondaryText },
+  backHome: { paddingVertical: 13, paddingHorizontal: 24, backgroundColor: COLORS.primaryBlue, borderRadius: 22 },
+  backHomeText: { color: COLORS.white, fontWeight: '700' },
+  jumpBar: {
+    position: 'absolute', bottom: 10, right: 12, maxWidth: '92%', flexDirection: 'row',
+    alignItems: 'center', borderRadius: 24, backgroundColor: COLORS.primaryDark,
+    shadowColor: COLORS.darkText, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.22, elevation: 3,
+  },
+  jumpAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center',
+    flexDirection: 'row', paddingHorizontal: 12, gap: 6, flexShrink: 1 },
+  jumpDivider: { borderLeftWidth: 1, borderLeftColor: '#FFFFFF55' },
+  jumpLabel: { fontSize: 14, fontWeight: '600', color: COLORS.white, flexShrink: 1 },
+  timelineArea: { flex: 1, minHeight: 0 },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: SPACING.md,
-    paddingVertical: Platform.OS === 'ios' ? SPACING.md : SPACING.lg,
-    borderBottomLeftRadius: RADIUS.xl,
-    borderBottomRightRadius: RADIUS.xl,
-    ...SHADOWS.md
+    flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingVertical: 9,
   },
-  headerButton: {
-    width: 80,
-    height: 44,
-    alignItems: 'flex-start',
-    justifyContent: 'center'
-  },
-  headerTitleContainer: {
-    flex: 1,
-    minWidth: 0,
-    alignItems: 'center',
-    paddingHorizontal: SPACING.xs,
-    gap: 4
-  },
-  headerTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: COLORS.white,
-    letterSpacing: 0
-  },
-  headerRight: {
-    width: 80,
-    flexShrink: 0,
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    gap: 6
-  },
+  headerButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  headerTitleContainer: { flex: 1, minWidth: 0, marginHorizontal: 4, gap: 2 },
+  headerTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  headerTitle: { flexShrink: 1, fontSize: 19, fontWeight: '700', color: COLORS.white },
   syncNowBtn: {
     width: 44,
     height: 44,
-    borderRadius: RADIUS.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.25)'
+    borderRadius: 22, alignItems: 'center', justifyContent: 'center',
   },
-  onlineIndicator: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    paddingHorizontal: 7,
-    paddingVertical: SPACING.xs,
-    borderRadius: RADIUS.full,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.22)'
-  },
-  onlineDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    marginRight: 6
-  },
-  onlineCount: {
-    color: COLORS.white,
-    fontSize: 11,
-    fontWeight: '700'
-  },
+  onlineCount: { color: '#EFF6FF', fontSize: 13, fontWeight: '500' },
   liveErrorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -152,141 +111,24 @@ export default StyleSheet.create({
     flex: 1
   },
   searchPanel: {
-    paddingHorizontal: SPACING.md,
-    paddingTop: SPACING.sm,
-    paddingBottom: SPACING.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-    backgroundColor: COLORS.white
+    flexShrink: 0, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6,
+    backgroundColor: COLORS.white, borderBottomWidth: 1, borderBottomColor: COLORS.border,
   },
   searchInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.lg,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    backgroundColor: COLORS.appBackground
+    flexDirection: 'row', alignItems: 'center', borderRadius: 14, backgroundColor: COLORS.appBackground,
+    paddingLeft: 12, paddingRight: 3,
   },
-  searchInput: {
-    flex: 1,
-    fontSize: 14,
-    color: COLORS.darkText,
-    paddingVertical: 2
-  },
-  searchMetaRow: {
-    marginTop: SPACING.xs,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between'
-  },
-  searchMetaText: {
-    fontSize: 12,
-    color: COLORS.secondaryText,
-    fontWeight: '600'
-  },
-  searchNavButtons: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs
-  },
-  searchNavBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: RADIUS.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: `${COLORS.primaryBlue}15`
-  },
-  searchNavBtnDisabled: {
-    opacity: 0.45
-  },
-  searchFiltersRow: {
-    marginTop: SPACING.sm,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.xs
-  },
-  searchFilterChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    borderRadius: RADIUS.full,
-    borderWidth: 1,
-    borderColor: `${COLORS.primaryBlue}30`,
-    backgroundColor: `${COLORS.primaryBlue}10`
-  },
-  searchFilterChipActive: {
-    backgroundColor: COLORS.primaryBlue,
-    borderColor: COLORS.primaryBlue
-  },
-  searchFilterLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.primaryBlue
-  },
-  searchFilterLabelActive: {
-    color: COLORS.white
-  },
-  searchPreviewList: {
-    marginTop: SPACING.sm,
-    gap: SPACING.xs
-  },
-  searchPreviewCard: {
-    borderRadius: RADIUS.lg,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.appBackground,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs
-  },
-  searchPreviewCardActive: {
-    borderColor: COLORS.primaryBlue,
-    backgroundColor: `${COLORS.primaryBlue}10`
-  },
-  searchPreviewHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: SPACING.xs / 2
-  },
-  searchPreviewSenderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    flexShrink: 1
-  },
-  searchPreviewSender: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.darkText
-  },
-  searchPreviewTime: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: COLORS.secondaryText
-  },
-  searchPreviewDriverBadge: {
-    borderRadius: RADIUS.full,
-    backgroundColor: `${COLORS.coralAccent}26`,
-    paddingHorizontal: SPACING.xs + 2,
-    paddingVertical: SPACING.xs / 2
-  },
-  searchPreviewDriverBadgeText: {
-    fontSize: 9,
-    letterSpacing: 0.3,
-    color: COLORS.coralAccent,
-    fontWeight: '800'
-  },
-  searchPreviewText: {
-    fontSize: 12,
-    lineHeight: 18,
-    color: COLORS.secondaryText
-  },
+  searchInput: { flex: 1, minWidth: 0, fontSize: 16, color: COLORS.darkText, paddingVertical: 6 },
+  searchMetaRow: { minHeight: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  searchOlder: { color: COLORS.primaryBlue, fontWeight: '700', fontSize: 14, paddingVertical: 7 },
+  searchMetaText: { flexShrink: 1, color: COLORS.secondaryText, fontSize: 14 },
+  searchNavBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  searchNavBtnDisabled: { opacity: 0.35 },
+  searchFiltersRow: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingTop: 6 },
+  searchFilterChip: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 11, borderRadius: 18 },
+  searchFilterChipActive: { backgroundColor: COLORS.primaryBlue },
+  searchFilterLabel: { fontSize: 14, fontWeight: '600', color: COLORS.primaryBlue },
+  searchFilterLabelActive: { color: COLORS.white },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',

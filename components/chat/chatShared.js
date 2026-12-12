@@ -39,8 +39,6 @@ const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🎉'];
 export const HEART_REACTION = QUICK_REACTIONS[1];
 export const DOUBLE_TAP_REACTION_DELAY_MS = 300;
 export const ESTIMATED_MESSAGE_ROW_HEIGHT = 120;
-export const SEARCH_RESULT_PREVIEW_LIMIT = 3;
-export const CATCH_UP_BUBBLE_DISTANCE_THRESHOLD = 220;
 export const SWIPE_REPLY_HINT_KEY_PREFIX = 'swipe_reply_hint_seen';
 export const SCROLL_BOTTOM_THRESHOLD = 16;
 export const getExternalLinkDomain = url => {
@@ -92,10 +90,8 @@ export const SEARCH_FILTERS = [{
   icon: 'image-outline'
 }];
 
-// URL Detection Regex
-export
-// URL Detection Regex
-const URL_REGEX = /(https?:\/\/[^\s]+)/g;
+// Keep punctuation in the surrounding sentence out of copied and opened links.
+export const URL_REGEX = /https?:\/\/[^\s<>"“”]*[^\s<>"“”.,!?;:'’]/gi;
 
 // ==================== TYPING INDICATOR COMPONENT ====================
 export
@@ -134,7 +130,7 @@ const TypingIndicator = ({
           opacity: dots.length >= 3 ? 1 : 0.3
         }]} />
         </View>
-        <Text style={styles.typingText}>{getTypingText()}</Text>
+        <Text numberOfLines={1} style={styles.typingText}>{getTypingText()}</Text>
       </View>
     </View>;
 };
@@ -215,7 +211,7 @@ export const DateSeparator = ({
     if (isToday) return 'Today';
     if (isYesterday) return 'Yesterday';
     return msgDate.toLocaleDateString(undefined, {
-      weekday: 'long',
+      ...(msgDate.getFullYear() === today.getFullYear() ? { weekday: 'long' } : { year: 'numeric' }),
       month: 'short',
       day: 'numeric'
     });
@@ -223,7 +219,7 @@ export const DateSeparator = ({
   return <View style={styles.dateSeparator}>
       <View style={styles.dateSeparatorLine} />
       <View style={styles.dateSeparatorBadge}>
-        <Text style={styles.dateSeparatorText}>{formatDateLabel(date)}</Text>
+        <Text accessibilityRole="header" style={styles.dateSeparatorText}>{formatDateLabel(date)}</Text>
       </View>
       <View style={styles.dateSeparatorLine} />
     </View>;
@@ -231,7 +227,7 @@ export const DateSeparator = ({
 export const UnreadSeparator = () => <View style={styles.unreadSeparator}>
     <View style={styles.unreadSeparatorLine} />
     <View style={styles.unreadSeparatorBadge}>
-      <Text style={styles.unreadSeparatorText}>Unread messages</Text>
+      <Text accessibilityRole="header" style={styles.unreadSeparatorText}>Unread messages</Text>
     </View>
     <View style={styles.unreadSeparatorLine} />
   </View>;
@@ -348,53 +344,4 @@ export const logChatReactionDebug = (eventName, payload = {}, level = 'info') =>
   } catch (_error) {
     // Debug logging should never affect chat behavior.
   }
-};
-export const applyOptimisticReactionToggle = ({
-  reactions,
-  emoji,
-  userId,
-  userIdAliases = []
-}) => {
-  const normalizedReactions = normalizeReactionMap(reactions);
-  const existingUserIds = Array.isArray(normalizedReactions[emoji]) ? normalizedReactions[emoji] : [];
-  const reactionUserIds = new Set([userId, ...userIdAliases].filter(Boolean));
-  const matchedUserIds = existingUserIds.filter(existingUserId => reactionUserIds.has(existingUserId));
-  const hasReaction = matchedUserIds.length > 0;
-  const nextEmojiUserIds = hasReaction ? existingUserIds.filter(existingUserId => !reactionUserIds.has(existingUserId)) : [...existingUserIds, userId].sort((a, b) => a.localeCompare(b));
-  const nextReactions = {
-    ...normalizedReactions
-  };
-  if (nextEmojiUserIds.length === 0) {
-    delete nextReactions[emoji];
-  } else {
-    nextReactions[emoji] = nextEmojiUserIds;
-  }
-  return {
-    nextReactions,
-    action: hasReaction ? 'removed' : 'added',
-    matchedUserIds,
-    nextEmojiUserIds
-  };
-};
-export const applyOptimisticReactionAdd = ({
-  reactions,
-  emoji,
-  userId,
-  userIdAliases = []
-}) => {
-  const normalizedReactions = normalizeReactionMap(reactions);
-  const existingUserIds = Array.isArray(normalizedReactions[emoji]) ? normalizedReactions[emoji] : [];
-  const reactionUserIds = new Set([userId, ...userIdAliases].filter(Boolean));
-  const matchedUserIds = existingUserIds.filter(existingUserId => reactionUserIds.has(existingUserId));
-  const hasReaction = matchedUserIds.length > 0;
-  const nextEmojiUserIds = hasReaction ? existingUserIds : [...existingUserIds, userId].sort((a, b) => a.localeCompare(b));
-  return {
-    nextReactions: {
-      ...normalizedReactions,
-      [emoji]: nextEmojiUserIds
-    },
-    action: hasReaction ? 'already_added' : 'added',
-    matchedUserIds,
-    nextEmojiUserIds
-  };
 };

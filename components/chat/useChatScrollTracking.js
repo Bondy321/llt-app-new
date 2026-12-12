@@ -11,10 +11,12 @@ export default function useChatScrollTracking(context, late) {
     setSessionUnreadBoundaryTimestamp
   } = context;
   const handleScrollBeginDrag = useCallback(() => {
+    late.current.cancelMessageJump?.();
+    late.current.cancelBottomScroll?.();
     if (isKeyboardVisible) {
       Keyboard.dismiss();
     }
-  }, [isKeyboardVisible]);
+  }, [isKeyboardVisible, late]);
   useEffect(() => {
     let active = true;
     setReadStateRestored(false);

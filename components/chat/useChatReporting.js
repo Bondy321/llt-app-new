@@ -1,8 +1,7 @@
 // screens/ChatScreen.js - Premium Chat Experience
 import { useCallback } from 'react';
-import { Alert } from 'react-native';
 import * as Haptics from '../../services/hapticsService';
-import { REPORT_REASON_OPTIONS, createContentReport } from '../../services/contentModerationService';
+import { createContentReport } from '../../services/contentModerationService';
 import { getCurrentAuthUser } from '../../services/authStateService';
 import { getMessageModerationSenderKey, buildReplyPreviewText } from "./chatShared";
 export default function useChatReporting(context, late) {
@@ -55,22 +54,6 @@ export default function useChatReporting(context, late) {
     });
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
   }, [authUid, hideMessageLocally, internalDriverChat, principalId, selectedMessage, setSelectedMessage, setShowActionMenu, showTransientFeedback, tourId, userName]);
-  const handleReportMessage = useCallback(() => {
-    if (!selectedMessage?.id) return;
-    Alert.alert('Report message', 'Send this message to Loch Lomond Travel operations for review.', [...REPORT_REASON_OPTIONS.map(option => ({
-      text: option.label,
-      onPress: () => submitSelectedMessageReport(option.key)
-    })), {
-      text: 'Cancel',
-      style: 'cancel'
-    }]);
-  }, [selectedMessage, submitSelectedMessageReport]);
-  Object.assign(late.current, {
-    submitSelectedMessageReport,
-    handleReportMessage
-  });
-  return {
-    submitSelectedMessageReport,
-    handleReportMessage
-  };
+  Object.assign(late.current, { submitSelectedMessageReport });
+  return { submitSelectedMessageReport };
 }

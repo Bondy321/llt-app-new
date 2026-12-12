@@ -18,7 +18,6 @@ export default function useChatPresenceState(context, late) {
   const [lastSeenTimestamp, setLastSeenTimestamp] = useState(null);
   const [sessionUnreadBoundaryTimestamp, setSessionUnreadBoundaryTimestamp] = useState(null);
   const [readStateRestored, setReadStateRestored] = useState(false);
-  const [unreadAnchorY, setUnreadAnchorY] = useState(null);
   const [showJumpToUnread, setShowJumpToUnread] = useState(false);
   const [replyingToMessage, setReplyingToMessage] = useState(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -32,7 +31,6 @@ export default function useChatPresenceState(context, late) {
   // Modal state
   const [selectedMessage, setSelectedMessage] = useState(null);
   const [showActionMenu, setShowActionMenu] = useState(false);
-  const [showReactionPicker, setShowReactionPicker] = useState(false);
   Object.assign(late.current, {
     presenceInfo,
     setPresenceInfo,
@@ -50,8 +48,6 @@ export default function useChatPresenceState(context, late) {
     setSessionUnreadBoundaryTimestamp,
     readStateRestored,
     setReadStateRestored,
-    unreadAnchorY,
-    setUnreadAnchorY,
     showJumpToUnread,
     setShowJumpToUnread,
     replyingToMessage,
@@ -71,9 +67,7 @@ export default function useChatPresenceState(context, late) {
     selectedMessage,
     setSelectedMessage,
     showActionMenu,
-    setShowActionMenu,
-    showReactionPicker,
-    setShowReactionPicker
+    setShowActionMenu
   });
   return {
     presenceInfo,
@@ -92,8 +86,6 @@ export default function useChatPresenceState(context, late) {
     setSessionUnreadBoundaryTimestamp,
     readStateRestored,
     setReadStateRestored,
-    unreadAnchorY,
-    setUnreadAnchorY,
     showJumpToUnread,
     setShowJumpToUnread,
     replyingToMessage,
@@ -113,8 +105,6 @@ export default function useChatPresenceState(context, late) {
     selectedMessage,
     setSelectedMessage,
     showActionMenu,
-    setShowActionMenu,
-    showReactionPicker,
-    setShowReactionPicker
+    setShowActionMenu
   };
 }

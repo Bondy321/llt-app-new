@@ -1,218 +1,103 @@
-import { mergeMessagesById } from './chatShared';
-// screens/ChatScreen.js - Premium Chat Experience
 import { useCallback, useEffect, useRef } from 'react';
 import * as Haptics from '../../services/hapticsService';
-import { sendInternalDriverMessage, sendMessage, setTypingStatus } from '../../services/chatService';
+import { sendInternalDriverMessage, sendMessage } from '../../services/chatService';
 import { checkTextForObjectionableContent } from '../../services/contentModerationService';
-import logger, { maskIdentifier } from '../../services/loggerService';
+import { MAX_MESSAGE_LENGTH, mergeOutgoing } from '../../utils/chatComposer';
+
 export default function useChatTextSending(context, late) {
   const {
-    authUid,
-    buildChatSenderInfo,
-    chatScope,
-    inputText,
-    internalDriverChat,
-    isConnected,
-    isDriver,
-    offlineSessionScope,
-    logSenderIdentityPath,
-    passengerStableId,
-    principalId,
-    statusActorId,
-    refreshQueueStats,
-    replyingToMessage,
-    requiresPassengerStableIdForWrites,
-    scrollToBottom,
-    sending,
-    setInputText,
-    setMessages,
-    setReplyingToMessage,
-    setSending,
-    showTransientFeedback,
-    tourId,
-    typingTimeoutRef,
-    userName
+    buildChatSenderInfo, draft, inputText, internalDriverChat, isConnected, isDriver,
+    logSenderIdentityPath, passengerStableId, replyingToMessage, requiresPassengerStableIdForWrites,
+    scrollToBottom, setDraftRestored, setInputText, setMessages, setReplyingToMessage,
+    setSending, showTransientFeedback, stopTyping, tourId, userName
   } = context;
-  const scopeKey = `${authUid || ''}:${principalId || ''}:${tourId || ''}:${chatScope || ''}:${offlineSessionScope?.sessionId || ''}`;
-  const currentScope = useRef(scopeKey);
-  currentScope.current = scopeKey;
-  useEffect(() => () => { currentScope.current = null; }, []);
-  // Send message handler
-  const handleSendMessage = useCallback(async () => {
-    if (sending) return;
-    const isCurrent = () => currentScope.current === scopeKey;
-    const trimmed = inputText.trim();
-    if (!trimmed) return;
-    const moderationResult = checkTextForObjectionableContent(trimmed);
-    if (!moderationResult.allowed) {
-      showTransientFeedback({
-        type: 'warning',
-        icon: 'shield-alert-outline',
-        message: moderationResult.message
-      });
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      return;
-    }
-    const pendingReply = replyingToMessage;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setSending(true);
+  const lock = useRef(null);
+  const active = useRef(false);
+  const revision = draft.snapshot();
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
 
-    // Clear typing status
-    if (typingTimeoutRef.current) {
-      clearTimeout(typingTimeoutRef.current);
-    }
-    setTypingStatus(tourId, statusActorId, userName, false, isDriver, undefined, {
-      scope: chatScope,
-      sessionScope: offlineSessionScope
-    });
-    if (requiresPassengerStableIdForWrites && !passengerStableId) {
-      setInputText(value => !value || value === inputText ? trimmed : value);
-      setReplyingToMessage(value => value || pendingReply);
-      setSending(false);
-      showTransientFeedback({
-        type: 'warning',
-        icon: 'account-alert-outline',
-        message: 'Your chat identity is still syncing. Try again in a moment.'
-      });
+  const handleSendMessage = useCallback(async () => {
+    if (!active.current || lock.current || revision !== draft.snapshot()) return;
+    const trimmed = inputText.trim();
+    if (!trimmed || trimmed.length > MAX_MESSAGE_LENGTH) return;
+    const warn = message => {
+      showTransientFeedback({ type: 'warning', icon: 'message-alert-outline', message });
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      logger.warn('ChatScreen', 'chat_send_blocked_missing_sender_stable_id', {
-        tourId,
-        principalId: maskIdentifier(principalId),
-        hasAuthUid: Boolean(authUid)
-      });
-      return;
-    }
-    const senderInfo = buildChatSenderInfo();
-    logSenderIdentityPath();
-    const optimisticTimestamp = new Date().toISOString();
-    const optimisticId = `${internalDriverChat ? 'int' : 'msg'}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const optimisticMessage = {
-      id: optimisticId,
-      idempotencyKey: optimisticId,
-      text: trimmed,
-      senderName: userName,
-      senderId: senderInfo.userId,
-      ...(passengerStableId ? {
-        senderStableId: passengerStableId
-      } : {}),
-      timestamp: optimisticTimestamp,
-      isDriver,
-      status: 'sending',
-      type: 'text',
-      ...(pendingReply ? {
-        replyTo: pendingReply
-      } : {})
     };
-    setMessages(prev => [...prev, optimisticMessage]);
-    scrollToBottom(true);
-    logger.info('ChatScreen', 'chat_send_requested', {
-      tourId,
-      chatScope: internalDriverChat ? 'internal' : 'group',
-      messageId: maskIdentifier(optimisticId),
-      textLength: trimmed.length,
-      hasReply: Boolean(pendingReply),
-      senderPrincipalType: senderInfo.principalType,
-      senderId: maskIdentifier(senderInfo.principalId || senderInfo.userId),
-      senderStableId: maskIdentifier(senderInfo.stablePassengerId || senderInfo.senderStableId)
-    });
-    try {
-      const sendFn = internalDriverChat ? sendInternalDriverMessage : sendMessage;
-      const result = await sendFn(tourId, trimmed, senderInfo, undefined, {
-        messageId: optimisticId,
-        idempotencyKey: optimisticId,
-        replyTo: pendingReply || undefined,
-        onDurable: () => { if (isCurrent()) { setInputText(value => value === inputText ? '' : value); setReplyingToMessage(value => value === pendingReply ? null : value); } },
-        online: isConnected
-      });
-      if (!isCurrent()) return;
-      if (!result?.success || !result?.message) {
-        logger.warn('ChatScreen', 'chat_send_result_failed', {
-          tourId,
-          chatScope: internalDriverChat ? 'internal' : 'group',
-          messageId: maskIdentifier(optimisticId),
-          error: result?.error || null,
-          queued: Boolean(result?.queued)
-        });
-        setMessages(prev => prev.filter(msg => msg.id !== optimisticId));
-        setInputText(value => !value || value === inputText ? trimmed : value);
-        setReplyingToMessage(value => value || pendingReply);
-        showTransientFeedback({
-          type: 'warning',
-          icon: 'message-alert-outline',
-          message: 'Message could not be sent. Please try again.'
-        });
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      } else {
-        const confirmedMessage = {
-          ...result.message,
-          status: result.queued ? 'queued' : 'sent'
-        };
-        logger.info('ChatScreen', 'chat_send_result_success', {
-          tourId,
-          chatScope: internalDriverChat ? 'internal' : 'group',
-          optimisticId: maskIdentifier(optimisticId),
-          messageId: maskIdentifier(confirmedMessage.id),
-          queued: Boolean(result.queued),
-          status: confirmedMessage.status
-        });
-        setMessages(prev => mergeMessagesById(prev, [confirmedMessage]));
-        if (!result.queued && result.serverPromise?.finally) {
-          result.serverPromise.then(() => {
-            if (!isCurrent()) return;
-            logger.info('ChatScreen', 'chat_send_server_delivery_confirmed', {
-              tourId,
-              chatScope: internalDriverChat ? 'internal' : 'group',
-              messageId: maskIdentifier(confirmedMessage.id)
-            });
-            setMessages(prev => prev.map(msg => msg.id === confirmedMessage.id ? {
-              ...msg,
-              status: 'delivered'
-            } : msg));
-          }).catch(deliveryError => {
-            if (!isCurrent()) return;
-            logger.warn('ChatScreen', 'chat_send_server_delivery_failed', {
-              tourId,
-              chatScope: internalDriverChat ? 'internal' : 'group',
-              messageId: maskIdentifier(confirmedMessage.id),
-              error: deliveryError?.message,
-              code: deliveryError?.code || null
-            });
-            setMessages(prev => prev.map(msg => msg.id === confirmedMessage.id ? {
-              ...msg,
-              status: 'failed'
-            } : msg));
-          });
-        }
-        if (result.queued) {
-          await refreshQueueStats();
-        }
-      }
-    } catch (error) {
-      if (!isCurrent()) return;
-      logger.error('ChatScreen', 'chat_send_threw', {
-        tourId,
-        chatScope: internalDriverChat ? 'internal' : 'group',
-        messageId: maskIdentifier(optimisticId),
-        error: error?.message,
-        code: error?.code || null
-      });
-      setMessages(prev => prev.filter(msg => msg.id !== optimisticId));
-      setInputText(value => !value || value === inputText ? trimmed : value);
-      setReplyingToMessage(value => value || pendingReply);
-      showTransientFeedback({
-        type: 'warning',
-        icon: 'message-alert-outline',
-        message: 'Message could not be sent. Please try again.'
-      });
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-    } finally {
-      if (isCurrent()) { setSending(false); await refreshQueueStats(); }
+    const moderation = checkTextForObjectionableContent(trimmed);
+    if (!moderation.allowed) return warn(moderation.message);
+    if ((requiresPassengerStableIdForWrites && !passengerStableId) || !tourId) {
+      return warn('Your chat is still loading. Please try again in a moment.');
     }
-  }, [scopeKey, sending, inputText, replyingToMessage, setSending, setInputText, setReplyingToMessage, typingTimeoutRef, tourId, statusActorId, userName, isDriver, chatScope, offlineSessionScope, requiresPassengerStableIdForWrites, passengerStableId, buildChatSenderInfo, logSenderIdentityPath, internalDriverChat, setMessages, scrollToBottom, showTransientFeedback, principalId, authUid, isConnected, refreshQueueStats]);
-  Object.assign(late.current, {
-    handleSendMessage
-  });
-  return {
-    handleSendMessage
-  };
+
+    const sender = buildChatSenderInfo();
+    logSenderIdentityPath();
+    const id = `${internalDriverChat ? 'int' : 'msg'}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const optimistic = {
+      id, idempotencyKey: id, text: trimmed, senderName: userName, senderId: sender.userId,
+      ...(passengerStableId ? { senderStableId: passengerStableId } : {}),
+      timestamp: new Date().toISOString(), isDriver, status: 'sending', type: 'text',
+      ...(replyingToMessage ? { replyTo: replyingToMessage } : {})
+    };
+    lock.current = id;
+    setSending(true);
+    stopTyping();
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setMessages(current => [...current, optimistic]);
+    scrollToBottom(true);
+
+    let durable = false;
+    const release = () => {
+      if (lock.current !== id) return;
+      lock.current = null;
+      if (active.current) setSending(false);
+    };
+    const onDurable = () => {
+      if (durable) return;
+      durable = true;
+      // The phone has a durable copy. Allow another send while this one waits for the network.
+      if (draft.clearIfCurrent(revision) && active.current) {
+        setInputText('');
+        setDraftRestored(false);
+      }
+      if (active.current) setReplyingToMessage(value => value === replyingToMessage ? null : value);
+      release();
+    };
+    const send = internalDriverChat ? sendInternalDriverMessage : sendMessage;
+    let result;
+    try {
+      result = await send(tourId, trimmed, sender, undefined, {
+        messageId: id, idempotencyKey: id, replyTo: replyingToMessage || undefined, onDurable, online: isConnected
+      });
+    } catch {
+      result = { success: false };
+    } finally {
+      release();
+    }
+    if (result?.success || result?.durable) onDurable();
+    if (!active.current) return;
+    if (result?.success && result.message) {
+      setMessages(current => mergeOutgoing(current, {
+        ...result.message, status: result.queued ? 'queued' : 'sent'
+      }));
+    } else if (durable) {
+      // Keep the exact id for retry. Restoring a durable failure into the input would
+      // create a second message while the first one still exists in the offline queue.
+      setMessages(current => mergeOutgoing(current, { ...optimistic, status: 'failed' }));
+      warn('Message not sent. Tap retry on the message to try again.');
+    } else {
+      setMessages(current => current.filter(message => message.id !== id));
+      warn(/queue is full/i.test(result?.error || '')
+        ? 'Your sending queue is full. Reconnect to sync your messages, then try again.'
+        : 'Could not save your message. Please try again.');
+    }
+  }, [buildChatSenderInfo, draft, inputText, internalDriverChat, isConnected, isDriver, logSenderIdentityPath,
+    passengerStableId, replyingToMessage, requiresPassengerStableIdForWrites, revision, scrollToBottom,
+    setDraftRestored, setInputText, setMessages, setReplyingToMessage, setSending, showTransientFeedback,
+    stopTyping, tourId, userName]);
+  Object.assign(late.current, { handleSendMessage });
+  return { handleSendMessage };
 }

@@ -85,3 +85,28 @@ test('chat status rejects the auth UID when it differs from the app-session prin
   assert.equal(result.success, false);
   assert.equal(db.values.size, 0);
 });
+
+for (const publish of [setOnlinePresence, setTypingStatus]) {
+  test(`${publish.name} ignores delayed registrations and cancellations from an earlier room visit`, async () => {
+    for (const opening of [true, false]) {
+      const db = createDb();
+      const original = db.ref.bind(db);
+      let release;
+      const wait = new Promise(resolve => { release = resolve; });
+      db.ref = path => {
+        const ref = original(path);
+        const disconnect = ref.onDisconnect();
+        const deferred = opening ? 'remove' : 'cancel';
+        ref.onDisconnect = () => ({ ...disconnect, [deferred]: () => wait });
+        return ref;
+      };
+      const set = flag => publish('TOUR_1', PASSENGER_PRINCIPAL, 'Alex', flag, false,
+        db, options(APP_SESSION_A, 'uid_a'));
+      const oldVisit = set(opening);
+      assert.equal((await set(!opening)).success, true);
+      release();
+      assert.equal((await oldVisit).superseded, true);
+      assert.equal(db.values.size, opening ? 0 : 1);
+    }
+  });
+}

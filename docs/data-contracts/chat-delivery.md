@@ -53,13 +53,22 @@ Read receipts use Firebase server timestamps. The device keeps a separate sessio
 
 A transient live-listener failure must not replace a successful conversation snapshot with an empty array. The screen retains the last known messages, displays a live-update warning, and offers an explicit retry.
 
+## Conversation and local state
+
+- The route key includes the app session, principal, Auth UID, tour and room. Changing only the target message keeps the current composer. A missing tour or a passenger opening an internal route cannot mount the room.
+- The latest 80 messages are merged from bounded numeric and legacy ISO timestamp windows. History traverses both with timestamp and key cursors, 40 at a time. A separately loaded reply or notification target never moves the contiguous history cursor.
+- Search shows newest matches first in loaded messages. Filters work without text. Search older extends the loaded range. Read progress pauses during search, background use, errors and offline periods.
+- Draft restores cannot overwrite edits. A successful durable enqueue releases the input for another message. A late failure keeps its original ID on a retryable row. A failure before persistence leaves the draft and reply in place.
+- Only confirmed group photos enter the queue. Manually refreshing or retrying one room excludes the other room and independent gallery uploads. The application-wide queue retains its existing replay scope.
+- Sent means recorded by the server. Reactions target one actor leaf at a time. Muting and unmuting are local to a conversation. Reporting hides the reported message locally on success, independently of sender muting.
+
 ## Notifications
 
 Group notifications are sent to the union of tour participant auth UIDs and coherently assigned driver auth UIDs, with the sender excluded. Both passenger and driver senders must resolve to the active tour before fanout.
 
 Captionless image messages use `Shared a photo` rather than being rejected or producing an empty notification. Internal driver-chat creates notify the other assigned drivers and route to `Chat` with `internalDriverChat: true` and the exact `messageId`.
 
-Users retain the `preferences.ops.group_chat` opt-out. Invalid Expo tokens are cleaned up before the Function exits.
+Text uses `preferences.ops.group_chat`, photos require `ops.group_photos` opt-in and driver messages use `ops.driver_updates`. See [notification delivery](notification-delivery.md) for token cleanup, retries and receipt accounting.
 
 ## Verification
 

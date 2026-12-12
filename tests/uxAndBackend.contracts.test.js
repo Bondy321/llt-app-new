@@ -661,9 +661,10 @@ test('Static contract: passenger driver calls use tour contact data', () => {
 test('Static contract: failed chat sends preserve reply composer context', () => {
   const source = readMobileModuleSource('screens/ChatScreen.js');
 
-  assert.match(source, /const pendingReply = replyingToMessage;/);
-  assert.match(source, /setReplyingToMessage\(value => value \|\| pendingReply\);/);
-  assert.match(source, /replyTo: pendingReply \|\| undefined/);
+  assert.match(source, /replyTo: replyingToMessage \|\| undefined/);
+  assert.match(source, /setReplyingToMessage\(value => value === replyingToMessage \? null : value\)/);
+  assert.match(source, /draft\.clearIfCurrent\(revision\)/);
+  assert.match(source, /replyTo: message\.replyTo \|\| undefined/);
   assert.match(source, /imageSendResetTimeoutRef/);
   assert.match(source, /clearImageSendResetTimeout/);
 });

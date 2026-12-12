@@ -1,230 +1,168 @@
-// screens/ChatScreen.js - Premium Chat Experience
 import React, { useCallback, useRef } from 'react';
-import { ActivityIndicator, Platform, Pressable, FlatList, RefreshControl, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import MaterialCommunityIcons from '@expo/vector-icons/build/MaterialCommunityIcons.js';
-import { DOUBLE_TAP_REACTION_DELAY_MS, HEART_REACTION, COLORS, openChatExternalLink, DateSeparator, UnreadSeparator } from "./chatShared";
-import { ImageMessage, LinkPreview, MessageStatus, MessageReactions, SwipeToReplyMessageWrapper } from "./ChatMessageActions";
-import { ChatLoadingSkeleton, LoadOlderControl } from "./ChatChrome";
-import styles from "./chatStyles";
+import { ActivityIndicator, FlatList, Platform, Pressable, RefreshControl, Text, TouchableOpacity, View } from 'react-native';
+import Icon from '@expo/vector-icons/build/MaterialCommunityIcons.js';
+import { COLORS } from '../../theme';
+import { isPendingMessage } from '../../utils/chatTimeline';
+import {
+  DOUBLE_TAP_REACTION_DELAY_MS, HEART_REACTION, openChatExternalLink, DateSeparator, UnreadSeparator,
+} from './chatShared';
+import { SwipeToReplyMessageWrapper } from './ChatMessageActions';
+import { ImageMessage, LinkPreview, MessageStatus, MessageReactions, ReplyPreview } from './ChatMessageContent';
+import { ChatLoadingSkeleton, LoadOlderControl } from './ChatChrome';
+import chatStyles from './chatStyles';
+import styles from './chatTimelineStyles';
+
+export { default as ChatComposer } from './ChatComposer';
+
+function Sender({ name, isDriver, announcement }) {
+  return (
+    <View style={styles.header}>
+      {announcement && <Icon name="bullhorn-outline" size={16} color={COLORS.primaryDark} />}
+      <Text style={styles.author} numberOfLines={2}>{name}</Text>
+      {isDriver && !announcement && (
+        <View style={styles.badge}>
+          <Icon name="steering" size={13} color={COLORS.sync.warning.foregroundMuted} />
+          <Text style={styles.badgeText}>Driver</Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
 export const MessageBubble = React.memo(({
-  message,
-  presentation,
-  activeSearchResultMessageId,
-  highlightedReplyTargetMessageId,
-  currentUserId,
-  currentUserIds,
-  reactionsEnabled = true,
-  canRetry,
-  isRetrying,
-  onRetry,
-  onLongPress,
-  onReactionPress,
-  onDoubleTapReaction,
-  onOpenImage,
-  onRetryMedia,
-  onJumpToMessage,
-  renderHighlightedText,
-  formatTime,
-  parseMessageText,
-  chatImageSize,
-  replyBubbleMinWidth
+  message, isSelf, showSender, clusterPosition, highlighted, replyUnavailable,
+  currentUserId, currentUserIds, internalDriverChat, canRetry, isRetrying,
+  onRetry, onLongPress, onReactionPress, onDoubleTapReaction, onOpenImage,
+  onRetryMedia, onJumpToMessage, renderHighlightedText, formatTime, parseMessageText,
+  chatImageSize, replyBubbleMinWidth,
 }) => {
-  const isSelf = Boolean(presentation?.isOwnMessage);
-  const isMsgDriver = !!message?.isDriver;
-  const isDeleted = !!message?.deleted;
-  const isImage = message?.type === 'image';
-  const isSearchMatch = !!activeSearchResultMessageId && activeSearchResultMessageId === message?.id;
-  const isReplyJumpTarget = !!highlightedReplyTargetMessageId && highlightedReplyTargetMessageId === message?.id;
   const lastTapAtRef = useRef(0);
-  const longPressTriggeredRef = useRef(false);
+  const canReact = !internalDriverChat && !isPendingMessage(message);
   const handlePress = useCallback(() => {
-    if (longPressTriggeredRef.current) {
-      longPressTriggeredRef.current = false;
-      lastTapAtRef.current = 0;
-      return;
-    }
-    if (!onDoubleTapReaction || !message?.id) return;
+    if (!canReact || !message.id) return;
     const now = Date.now();
-    if (now - lastTapAtRef.current <= DOUBLE_TAP_REACTION_DELAY_MS) {
+    if (lastTapAtRef.current && now - lastTapAtRef.current <= DOUBLE_TAP_REACTION_DELAY_MS) {
       lastTapAtRef.current = 0;
       onDoubleTapReaction(message.id, HEART_REACTION);
-      return;
+    } else {
+      lastTapAtRef.current = now;
     }
-    lastTapAtRef.current = now;
-  }, [message?.id, onDoubleTapReaction]);
-  const handleLongPress = useCallback(() => {
-    longPressTriggeredRef.current = true;
+  }, [canReact, message.id, onDoubleTapReaction]);
+  const showActions = useCallback(() => {
     lastTapAtRef.current = 0;
     onLongPress(message);
   }, [message, onLongPress]);
-  if (isDeleted) {
-    return <View style={[styles.messageRow, isSelf ? styles.myMessageRow : styles.theirMessageRow]}>
-        <View style={[styles.messageBubble, styles.deletedMessageBubble]}>
-          <Text style={styles.deletedMessageText}>
-            <MaterialCommunityIcons name="cancel" size={14} color={COLORS.secondaryText} />
-            {' This message was deleted'}
-          </Text>
-        </View>
-      </View>;
-  }
-  const textParts = parseMessageText(message?.text);
-  const hasLink = textParts.some(part => part.type === 'link');
-  const clusterPosition = presentation?.clusterPosition || 'single';
-  const showSender = Boolean(presentation?.showSender);
-  const hasReplyReference = Boolean(message?.replyTo?.messageId);
-  return <Pressable onPress={handlePress} onLongPress={handleLongPress} delayLongPress={300}>
-      <View style={[styles.messageRow, isSelf ? styles.myMessageRow : styles.theirMessageRow]}>
-        <View style={[styles.messageBubble, isSelf ? styles.myMessageBubble : styles.theirMessageBubble, isSelf && clusterPosition === 'first' && styles.myMessageBubbleClusterFirst, isSelf && clusterPosition === 'middle' && styles.myMessageBubbleClusterMiddle, isSelf && clusterPosition === 'last' && styles.myMessageBubbleClusterLast, !isSelf && clusterPosition === 'first' && styles.theirMessageBubbleClusterFirst, !isSelf && clusterPosition === 'middle' && styles.theirMessageBubbleClusterMiddle, !isSelf && clusterPosition === 'last' && styles.theirMessageBubbleClusterLast, isMsgDriver && !isSelf && styles.driverMessageBubble, isImage && styles.imageMessageBubble, hasReplyReference && {
-        minWidth: replyBubbleMinWidth
-      }, isSearchMatch && styles.searchFocusedBubble, isReplyJumpTarget && styles.replyJumpTargetBubble]}>
-          {showSender && <View style={styles.messageHeader}>
-              <Text numberOfLines={1} style={[styles.senderName, isMsgDriver && !isSelf && styles.driverSenderName]}>
-                {message?.senderName || 'Participant'}
-              </Text>
-              {isMsgDriver && <View style={styles.driverBadge}>
-                  <Text style={styles.driverBadgeText}>DRIVER</Text>
-                </View>}
-            </View>}
-
-          {message?.replyTo?.messageId && <TouchableOpacity activeOpacity={0.85} style={[styles.replyReferenceCard, isSelf && styles.replyReferenceCardSelf]} onPress={() => onJumpToMessage(message.replyTo.messageId, message.replyTo.idempotencyKey)}>
-              <View style={styles.replyReferenceAccent} />
-              <View style={styles.replyReferenceContent}>
-                <Text numberOfLines={1} style={[styles.replyReferenceSender, isSelf && styles.replyReferenceSenderSelf]}>
-                  {message.replyTo.senderName || 'Participant'}
-                </Text>
-                <Text numberOfLines={2} style={[styles.replyReferencePreview, isSelf && styles.replyReferencePreviewSelf]}>
-                  {message.replyTo.previewText || 'Message'}
-                </Text>
-              </View>
-              <MaterialCommunityIcons name="arrow-top-right" size={14} color={isSelf ? COLORS.lightBlueAccent : COLORS.secondaryText} />
-            </TouchableOpacity>}
-
-          {isImage && message?.imageUrl && <ImageMessage imageUrl={message.imageUrl} onPress={() => onOpenImage(message.imageUrl)} imageSize={chatImageSize} />}
-          {isImage && !message?.imageUrl && <TouchableOpacity
-            onPress={() => onRetryMedia?.(message)} disabled={message.mediaState === 'loading'}
-            accessibilityRole="button" accessibilityLabel="Retry loading photo">
-            <Text style={styles.messageText}>{message.mediaState === 'loading' ? 'Loading photo…' : 'Photo unavailable. Tap to retry.'}</Text>
-          </TouchableOpacity>}
-
-          {!!message?.text && <Text style={[styles.messageText, isSelf && styles.myMessageText]}>
-              {textParts.map((part, index) => part.type === 'link' ? <Text key={`${message.id}-link-${index}`} style={[styles.linkInMessage, isSelf && styles.linkInMessageSelf]} onPress={() => openChatExternalLink(part.content)}>
-                    {part.content}
-                  </Text> : <Text key={`${message.id}-text-${index}`}>{renderHighlightedText(part.content, isSelf)}</Text>)}
-            </Text>}
-
-          {hasLink && !isSelf && <LinkPreview url={textParts.find(p => p.type === 'link')?.content || ''} />}
-
-          <View style={styles.messageFooter}>
-            <Text style={[styles.timestamp, isSelf && styles.myTimestamp]}>
-              {formatTime(message?.timestamp)}
-            </Text>
-            <MessageStatus status={message?.status} isSelf={isSelf} />
-          </View>
-
-          {canRetry && <TouchableOpacity activeOpacity={0.85} style={[styles.failedMessageRetryChip, isRetrying && styles.failedMessageRetryChipDisabled]} onPress={() => onRetry(message)} disabled={isRetrying} accessibilityRole="button" accessibilityLabel={isRetrying ? 'Retrying message' : 'Retry sending failed message'}>
-              {isRetrying ? <ActivityIndicator size="small" color={COLORS.white} /> : <MaterialCommunityIcons name="refresh" size={14} color={COLORS.white} />}
-              <Text style={styles.failedMessageRetryText}>
-                {isRetrying ? 'Retrying...' : 'Tap to retry'}
-              </Text>
-            </TouchableOpacity>}
-
-          {reactionsEnabled && <MessageReactions reactions={message?.reactions} onReactionPress={onReactionPress} messageId={message?.id} currentUserId={currentUserId} currentUserIds={currentUserIds} />}
+  const row = [styles.row, isSelf && styles.ownRow];
+  if (message.deleted) {
+    return (
+      <View style={row}>
+        <View style={styles.deleted} accessible accessibilityLabel="This message was deleted">
+          <Icon name="cancel" size={15} color={COLORS.textSecondary} />
+          <Text style={styles.deletedText}>This message was deleted</Text>
         </View>
       </View>
-    </Pressable>;
-});
-export const MessageRow = React.memo(({
-  item,
-  unreadAnchorMessageId,
-  onRowLayout,
-  onSwipeReply,
-  ...bubbleProps
-}) => {
-  if (item.type === 'date') return <DateSeparator date={item.date} />;
-  if (item.type === 'unread-separator') return <UnreadSeparator />;
-  const messageId = item.data?.id;
-  return <View onLayout={event => {
-    if (!messageId) return;
-    onRowLayout(messageId, event.nativeEvent.layout);
-  }}>
-      <SwipeToReplyMessageWrapper onSwipeReply={() => onSwipeReply(item.data)} disabled={!!item.data?.deleted}>
-        <MessageBubble message={item.data} presentation={item.presentation} {...bubbleProps} />
-      </SwipeToReplyMessageWrapper>
-    </View>;
-});
-export const ChatTimeline = React.memo(({
-  loading,
-  messageListRef,
-  groupedMessages,
-  keyExtractor,
-  renderMessageRow,
-  renderEmptyMessages,
-  listBottomSpacerHeight,
-  onLayout,
-  onContentSizeChange,
-  onScroll,
-  onScrollBeginDrag,
-  onScrollToIndexFailed,
-  refreshing,
-  onRefresh,
-  hasMoreHistory,
-  loadingOlderMessages,
-  onLoadOlderMessages
-}) => {
-  if (loading) {
-    return <ChatLoadingSkeleton />;
+    );
   }
-  return <FlatList ref={messageListRef} contentContainerStyle={styles.messagesScrollContainer} data={groupedMessages} keyExtractor={keyExtractor} renderItem={renderMessageRow} ListEmptyComponent={renderEmptyMessages} ListHeaderComponent={<LoadOlderControl visible={hasMoreHistory && groupedMessages.length > 0} loading={loadingOlderMessages} onPress={onLoadOlderMessages} />} removeClippedSubviews={Platform.OS === 'android'} initialNumToRender={20} maxToRenderPerBatch={12} updateCellsBatchingPeriod={24} windowSize={7} onLayout={onLayout} onContentSizeChange={onContentSizeChange} ListFooterComponent={<View style={{
-    height: listBottomSpacerHeight
-  }} />} onScroll={onScroll} onScrollBeginDrag={onScrollBeginDrag} scrollEventThrottle={16} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} onScrollToIndexFailed={onScrollToIndexFailed} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primaryBlue]} tintColor={COLORS.primaryBlue} />} />;
-});
-export const ChatComposer = React.memo(({
-  composerBottomInset,
-  inputHeight,
-  inputText,
-  sending,
-  replyingToMessage,
-  showAttachmentMenu,
-  attachmentsEnabled = true,
-  onComposerLayout,
-  onCancelReply,
-  onToggleAttachments,
-  onTextChange,
-  onInputContentSizeChange,
-  onSendMessage
-}) => <View style={[styles.inputDock, {
-  paddingBottom: composerBottomInset
-}]} onLayout={onComposerLayout}>
-    <View style={styles.inputArea}>
-      {replyingToMessage?.messageId && <View style={styles.replyComposerCard}>
-          <View style={styles.replyComposerAccent} />
-          <View style={styles.replyComposerBody}>
-            <Text numberOfLines={1} style={styles.replyComposerTitle}>
-              Replying to {replyingToMessage.senderName || 'Participant'}
+  const joinsAbove = clusterPosition === 'middle' || clusterPosition === 'last';
+  const joinsBelow = clusterPosition === 'first' || clusterPosition === 'middle';
+  const announcement = message.messageType === 'ADMIN_BROADCAST' && message.senderId === 'admin_hq_broadcast';
+  const driver = message.isDriver === true && !internalDriverChat && !announcement;
+  const sender = typeof message.senderName === 'string' && message.senderName.trim()
+    ? message.senderName : message.isDriver ? 'Driver' : 'Tour member';
+  const content = typeof message.text === 'string' ? message.text : '';
+  const textParts = parseMessageText(content);
+  const link = !isSelf && textParts.find(part => part.type === 'link');
+  const time = formatTime(message.timestamp);
+  const author = isSelf ? 'You' : driver ? `${sender}, driver` : sender;
+  const reply = typeof message.replyTo?.messageId === 'string' && message.replyTo.messageId ? message.replyTo : null;
+
+  return (
+    <View style={[row, joinsAbove && styles.continuous]}>
+      <View style={[styles.column, isSelf && styles.ownRow]}>
+        <Pressable accessible={false} onPress={handlePress} onLongPress={showActions} delayLongPress={350}
+          style={[
+            styles.bubble, isSelf && styles.own, driver && !isSelf && styles.driver,
+            announcement && styles.announcement,
+            joinsAbove && (isSelf ? styles.joinAboveRight : styles.joinAboveLeft),
+            joinsBelow && (isSelf ? styles.joinBelowRight : styles.joinBelowLeft),
+            reply && { minWidth: replyBubbleMinWidth },
+            isSelf && message.status === 'failed' && styles.failed,
+            highlighted && styles.highlighted,
+          ]}>
+          {showSender && <Sender name={sender} isDriver={driver} announcement={announcement} />}
+          {reply && <ReplyPreview reply={reply} isSelf={isSelf} onJump={onJumpToMessage} unavailable={replyUnavailable} />}
+          {message.type === 'image' && !internalDriverChat && (
+            <ImageMessage key={message.thumbnailUrl || message.imageUrl || message.id}
+              message={message} onOpen={onOpenImage} onRetry={onRetryMedia}
+              onLongPress={showActions} imageSize={chatImageSize} />
+          )}
+          {!!content && (
+            <Text style={[styles.text, isSelf && styles.ownText]}
+              accessible accessibilityLabel={`${author}. ${content}`}
+              accessibilityHint="Activate for message actions"
+              accessibilityActions={[{ name: 'activate', label: 'Message actions' }]}
+              onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'activate') showActions(); }}>
+              {textParts.map((part, index) => part.type === 'link' ? (
+                <Text key={index} accessibilityRole="link" style={[styles.link, isSelf && styles.ownText]}
+                  onPress={() => openChatExternalLink(part.content)}>{part.content}</Text>
+              ) : <Text key={index}>{renderHighlightedText(part.content, isSelf)}</Text>)}
             </Text>
-            <Text numberOfLines={1} style={styles.replyComposerPreview}>
-              {replyingToMessage.previewText || 'Message'}
-            </Text>
+          )}
+          {link && <LinkPreview url={link.content} />}
+          <View style={styles.footer}>
+            {!!time && <Text style={[styles.time, isSelf && styles.ownTime]}>{time}</Text>}
+            {isSelf && <MessageStatus status={message.status} compact={joinsBelow} />}
           </View>
-          <TouchableOpacity style={styles.replyComposerClose} onPress={onCancelReply} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Cancel reply">
-            <MaterialCommunityIcons name="close" size={16} color={COLORS.secondaryText} />
-          </TouchableOpacity>
-        </View>}
-
-      <View style={styles.composerInputRow}>
-        {attachmentsEnabled && <TouchableOpacity style={styles.attachButton} onPress={onToggleAttachments} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={showAttachmentMenu ? 'Close attachments' : 'Open attachments'}>
-            <MaterialCommunityIcons name={showAttachmentMenu ? 'close' : 'plus-circle'} size={28} color={showAttachmentMenu ? COLORS.secondaryText : COLORS.primaryBlue} />
-          </TouchableOpacity>}
-
-        <TextInput style={[styles.textInput, {
-        height: Math.min(Math.max(44, inputHeight), 120)
-      }]} placeholder="Type your message..." placeholderTextColor={COLORS.tertiaryText} value={inputText} onChangeText={onTextChange} multiline onContentSizeChange={onInputContentSizeChange} selectionColor={COLORS.primaryBlue} editable blurOnSubmit={false} />
-
-        <TouchableOpacity style={[styles.sendButton, (sending || !inputText.trim()) && styles.sendButtonDisabled]} onPress={onSendMessage} activeOpacity={0.7} disabled={sending || !inputText.trim()} accessibilityRole="button" accessibilityLabel="Send message">
-          {sending ? <ActivityIndicator size="small" color={COLORS.sendButtonColor} /> : <MaterialCommunityIcons name="send-circle" size={38} color={inputText.trim() === '' ? COLORS.tertiaryText : COLORS.sendButtonColor} />}
-        </TouchableOpacity>
+          {canRetry && (
+            <TouchableOpacity style={styles.retry} onPress={() => onRetry(message)} disabled={isRetrying}
+              accessibilityRole="button" accessibilityState={{ disabled: isRetrying, busy: isRetrying }}
+              accessibilityLabel={isRetrying ? 'Retrying message' : 'Retry sending failed message'}>
+              {isRetrying ? <ActivityIndicator size="small" color={COLORS.error} /> : <Icon name="refresh" size={17} color={COLORS.error} />}
+              <Text style={styles.retryText}>{isRetrying ? 'Retrying…' : 'Try again'}</Text>
+            </TouchableOpacity>
+          )}
+        </Pressable>
+        {canReact && <MessageReactions reactions={message.reactions} onReactionPress={onReactionPress}
+          messageId={message.id} currentUserId={currentUserId} currentUserIds={currentUserIds} />}
       </View>
     </View>
-  </View>);
+  );
+});
 
-// ==================== MAIN CHAT SCREEN ====================
+export const MessageRow = React.memo(({ item, onSwipeReply, ...bubbleProps }) => {
+  if (item.type === 'date') return <DateSeparator date={item.date} />;
+  if (item.type === 'unread-separator') return <UnreadSeparator />;
+  return (
+    <SwipeToReplyMessageWrapper onSwipeReply={() => onSwipeReply(item.data, 'swipe')}
+      disabled={!!item.data.deleted || isPendingMessage(item.data)}>
+      <MessageBubble message={item.data} isSelf={item.presentation.isOwnMessage}
+        showSender={item.presentation.showSender} clusterPosition={item.presentation.clusterPosition}
+        {...bubbleProps} />
+    </SwipeToReplyMessageWrapper>
+  );
+});
+
+export const ChatTimeline = React.memo(({
+  loading, messageListRef, groupedMessages, keyExtractor, renderMessageRow, renderEmptyMessages,
+  listBottomSpacerHeight, onLayout, onContentSizeChange, onViewableItemsChanged, onScroll,
+  onScrollBeginDrag, onScrollToIndexFailed, refreshing, onRefresh,
+  hasMoreHistory, loadingOlderMessages, onLoadOlderMessages,
+}) => {
+  if (loading) return <ChatLoadingSkeleton />;
+  return (
+    <FlatList ref={messageListRef} contentContainerStyle={chatStyles.messagesScrollContainer}
+      data={groupedMessages} keyExtractor={keyExtractor} renderItem={renderMessageRow}
+      ListEmptyComponent={renderEmptyMessages}
+      ListHeaderComponent={<LoadOlderControl visible={hasMoreHistory && groupedMessages.length > 0}
+        loading={loadingOlderMessages} onPress={onLoadOlderMessages} />}
+      ListFooterComponent={<View style={{ height: listBottomSpacerHeight }} />}
+      removeClippedSubviews={Platform.OS === 'android'} initialNumToRender={20}
+      maxToRenderPerBatch={12} updateCellsBatchingPeriod={24} windowSize={7}
+      onLayout={onLayout} onContentSizeChange={onContentSizeChange} onViewableItemsChanged={onViewableItemsChanged}
+      onScroll={onScroll} onScrollBeginDrag={onScrollBeginDrag} scrollEventThrottle={16}
+      keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'} keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false} onScrollToIndexFailed={onScrollToIndexFailed}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh}
+        colors={[COLORS.primary]} tintColor={COLORS.primary} />} />
+  );
+});

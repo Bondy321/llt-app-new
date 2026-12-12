@@ -1,7 +1,7 @@
 // screens/ChatScreen.js - Premium Chat Experience
 import { useCallback, useEffect, useRef } from 'react';
 import logger from '../../services/loggerService';
-import { CATCH_UP_BUBBLE_DISTANCE_THRESHOLD, parseModerationMap } from "./chatShared";
+import { parseModerationMap } from "./chatShared";
 export default function useChatRuntimeRefs(context, late) {
   const {
     hiddenMessagesStorageKey,
@@ -12,9 +12,7 @@ export default function useChatRuntimeRefs(context, late) {
     mutedSendersStorageKey,
     setHiddenMessageIds,
     setMutedSenderIds,
-    setShowAttachmentMenu,
-    setShowJumpToUnread,
-    setShowReactionPicker
+    setShowAttachmentMenu
   } = context;
   const currentScrollYRef = useRef(0);
   useEffect(() => {
@@ -94,28 +92,17 @@ export default function useChatRuntimeRefs(context, late) {
   useEffect(() => {
     if (!internalDriverChat) return;
     setShowAttachmentMenu(false);
-    setShowReactionPicker(false);
-  }, [internalDriverChat, setShowAttachmentMenu, setShowReactionPicker]);
-  const updateUnreadJumpVisibility = useCallback((scrollY, anchorY) => {
-    if (anchorY == null) {
-      setShowJumpToUnread(false);
-      return;
-    }
-    const shouldShow = Math.abs(scrollY - anchorY) > CATCH_UP_BUBBLE_DISTANCE_THRESHOLD;
-    setShowJumpToUnread(prev => prev === shouldShow ? prev : shouldShow);
-  }, [setShowJumpToUnread]);
+  }, [internalDriverChat, setShowAttachmentMenu]);
   Object.assign(late.current, {
     currentScrollYRef,
     persistModerationMap,
     hideMessageLocally,
-    muteSenderLocally,
-    updateUnreadJumpVisibility
+    muteSenderLocally
   });
   return {
     currentScrollYRef,
     persistModerationMap,
     hideMessageLocally,
-    muteSenderLocally,
-    updateUnreadJumpVisibility
+    muteSenderLocally
   };
 }

@@ -1,141 +1,169 @@
-import { collectMessageIdCandidates, resolveReplyTargetIndex, mergeMessagesById } from './chatShared';
-// screens/ChatScreen.js - Premium Chat Experience
 import { useCallback, useEffect, useRef } from 'react';
 import { getChatMessageById } from '../../services/chatService';
+import { collectMessageIdCandidates, resolveReplyTargetIndex, mergeMessagesById, ESTIMATED_MESSAGE_ROW_HEIGHT } from './chatShared';
+
+const MAX_SCROLL_RETRIES = 3;
+
 export default function useChatMessageNavigation(context, late) {
   const {
-    authUid,
-    principalId,
-    groupedMessages,
-    initialMessageId,
-    internalDriverChat,
-    loading,
-    messageListRef,
-    notificationTargetRef,
-    pendingJumpIndexRef,
-    replyTargetIndex,
-    setHighlightedReplyTargetMessageId,
-    setMessages,
-    setReplyJumpFeedbackMessage,
-    tourId
+    chatRoomKey, groupedMessages, initialMessageId, internalDriverChat, loading,
+    messageListRef, notificationTargetRef, pendingJumpIndexRef,
+    setHighlightedReplyTargetMessageId, setMessages, setReplyJumpFeedbackMessage,
+    tourId, isConnected, subscriptionRevision,
   } = context;
-  const scopeKey = `${authUid}:${principalId}:${tourId}:${internalDriverChat}`;
-  const currentScopeRef = useRef(scopeKey);
-  currentScopeRef.current = scopeKey;
-  useEffect(() => () => { currentScopeRef.current = null; }, []);
-  const retryMessageMedia = useCallback(async (message) => {
-    const captured = scopeKey;
-    const isCurrent = () => currentScopeRef.current === captured;
-    setMessages(current => current.map(item => item.id === message.id ? { ...item, mediaState: 'loading' } : item));
-    const result = await getChatMessageById({ tourId, messageId: message.id,
-      scope: internalDriverChat ? 'internal' : 'group', isCurrent });
-    if (!isCurrent()) return;
-    if (result.success && result.message) setMessages(current => mergeMessagesById(current, [result.message]));
-    else setMessages(current => current.map(item => item.id === message.id ? { ...item, mediaState: 'retryable' } : item));
-  }, [scopeKey, tourId, internalDriverChat, setMessages]);
-  const jumpToMessageById = useCallback((messageId, fallbackId = null, {
-    showMissingFeedback = true
-  } = {}) => {
-    const targetCandidates = [...collectMessageIdCandidates(messageId), ...collectMessageIdCandidates(fallbackId)];
-    const uniqueCandidates = Array.from(new Set(targetCandidates));
-    let targetIndex = -1;
-    uniqueCandidates.some(candidate => {
-      const resolved = resolveReplyTargetIndex(candidate, replyTargetIndex);
-      if (resolved < 0) return false;
-      targetIndex = resolved;
-      return true;
-    });
-    if (targetIndex < 0 && uniqueCandidates.length > 0) {
-      targetIndex = groupedMessages.findIndex(item => {
-        if (item?.type !== 'message') return false;
-        const messageData = item.data || {};
-        const candidatePool = [...collectMessageIdCandidates(messageData.id), ...collectMessageIdCandidates(messageData.idempotencyKey)];
-        return uniqueCandidates.some(candidate => candidatePool.includes(candidate));
-      });
-    }
-    if (targetIndex < 0) {
-      if (showMissingFeedback) {
-        setReplyJumpFeedbackMessage('Could not find the original message in this chat history.');
-      }
-      return false;
-    }
-    pendingJumpIndexRef.current = targetIndex;
-    setReplyJumpFeedbackMessage('');
-    const targetMessageId = groupedMessages[targetIndex]?.data?.id;
-    if (targetMessageId) {
-      setHighlightedReplyTargetMessageId(targetMessageId);
-    }
-    messageListRef.current?.scrollToIndex({
-      index: targetIndex,
-      animated: true,
-      viewPosition: 0.45
-    });
-    return true;
-  }, [groupedMessages, messageListRef, pendingJumpIndexRef, replyTargetIndex, setHighlightedReplyTargetMessageId, setReplyJumpFeedbackMessage]);
-  const notificationTargetKey = initialMessageId && tourId ? `${scopeKey}:${initialMessageId}` : null;
+  const mediaRequests = useRef(new Map());
+  const jump = useRef(null);
+  const cancelMessageJump = useCallback(() => {
+    clearTimeout(jump.current?.timer);
+    jump.current = null;
+    pendingJumpIndexRef.current = null;
+  }, [pendingJumpIndexRef]);
+
   useEffect(() => {
-    notificationTargetRef.current = {
-      key: notificationTargetKey,
-      status: 'idle'
+    const requests = mediaRequests.current;
+    return () => {
+      requests.clear();
+      cancelMessageJump();
     };
-  }, [notificationTargetKey, notificationTargetRef]);
-  useEffect(() => {
-    if (!notificationTargetKey || loading) return undefined;
-    const targetState = notificationTargetRef.current;
-    if (targetState.key !== notificationTargetKey || targetState.status === 'complete' || targetState.status === 'fetching' || targetState.status === 'missing') {
-      return undefined;
-    }
-    if (jumpToMessageById(initialMessageId, null, {
-      showMissingFeedback: false
-    })) {
-      notificationTargetRef.current = {
-        key: notificationTargetKey,
-        status: 'complete'
-      };
-      return undefined;
-    }
-    if (targetState.status === 'loaded') {
-      notificationTargetRef.current = {
-        key: notificationTargetKey,
-        status: 'missing'
-      };
-      setReplyJumpFeedbackMessage('This notification message is no longer available in the chat.');
-      return undefined;
-    }
-    notificationTargetRef.current = {
-      key: notificationTargetKey,
-      status: 'fetching'
-    };
-    getChatMessageById({
-      tourId,
-      messageId: initialMessageId,
-      isCurrent: () => currentScopeRef.current === scopeKey && notificationTargetRef.current.key === notificationTargetKey,
-      scope: internalDriverChat ? 'internal' : 'group'
-    }).then(result => {
-      if (currentScopeRef.current !== scopeKey || notificationTargetRef.current.key !== notificationTargetKey) return;
-      if (!result?.success || !result.message) {
-        notificationTargetRef.current = {
-          key: notificationTargetKey,
-          status: 'missing'
-        };
-        setReplyJumpFeedbackMessage('This notification message is no longer available in the chat.');
+  }, [chatRoomKey, cancelMessageJump]);
+
+  const retryMessageMedia = useCallback(async message => {
+    if (!message?.id || message.deleted || internalDriverChat || mediaRequests.current.has(message.id)) return;
+    const token = {};
+    mediaRequests.current.set(message.id, token);
+    const isCurrent = () => mediaRequests.current.get(message.id) === token;
+    const update = (fn, start = false) => setMessages(rows => rows.map(row =>
+      row.id === message.id && row.photoId === message.photoId && !row.deleted && (start
+        ? row.imageUrl === message.imageUrl && row.thumbnailUrl === message.thumbnailUrl
+        : row.mediaState === 'loading' && !row.imageUrl)
+        ? fn(row) : row));
+    update(row => ({ ...row, imageUrl: null, thumbnailUrl: null, mediaState: 'loading' }), true);
+    try {
+      const result = await getChatMessageById({ tourId, messageId: message.id, scope: 'group', isCurrent });
+      if (!isCurrent()) return;
+      if (!result?.success) throw new Error('Photo unavailable');
+      const latest = result.message;
+      if (!latest || latest.deleted || latest.isDeleted || latest.photoId !== message.photoId) {
+        update(row => ({ ...row, deleted: true, imageUrl: null, thumbnailUrl: null, text: '' }));
         return;
       }
-      notificationTargetRef.current = {
-        key: notificationTargetKey,
-        status: 'loaded'
-      };
-      setMessages(current => mergeMessagesById(current, [result.message]));
+      update(row => ({ ...row, imageUrl: latest.imageUrl, thumbnailUrl: latest.thumbnailUrl, mediaState: latest.mediaState }));
+    } catch {
+      if (isCurrent()) update(row => ({ ...row, mediaState: 'retryable' }));
+    } finally {
+      if (isCurrent()) mediaRequests.current.delete(message.id);
+    }
+  }, [tourId, internalDriverChat, setMessages]);
+
+  const scrollToTarget = useCallback(request => {
+    if (jump.current !== request) return false;
+    const { replyTargetIndex, groupedMessages: rows, cancelBottomScroll, isAtBottomRef, setIsAtBottom } = late.current;
+    const index = request.candidates.map(id => resolveReplyTargetIndex(id, replyTargetIndex)).find(value => value >= 0);
+    const target = rows[index]?.data;
+    if (!target) return false;
+    cancelBottomScroll();
+    if (index < rows.length - 1 && (!late.current.listContentHeightRef.current
+      || late.current.listContentHeightRef.current > late.current.listViewportHeightRef.current)) {
+      isAtBottomRef.current = false;
+      setIsAtBottom(false);
+    }
+    pendingJumpIndexRef.current = index;
+    setReplyJumpFeedbackMessage('');
+    setHighlightedReplyTargetMessageId(target.id);
+    request.fetching = false;
+    request.timer = null;
+    messageListRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.45 });
+    return true;
+  }, [late, messageListRef, pendingJumpIndexRef, setHighlightedReplyTargetMessageId, setReplyJumpFeedbackMessage]);
+
+  // FlatList can only jump directly to measured cells. Approximate using the
+  // device's actual row height, then resolve the ID again after layout.
+  const handleScrollToIndexFailed = useCallback(({ index, averageItemLength }) => {
+    const request = jump.current;
+    if (!request || index !== pendingJumpIndexRef.current) return;
+    clearTimeout(request.timer);
+    if (request.attempts >= MAX_SCROLL_RETRIES) {
+      cancelMessageJump();
+      setReplyJumpFeedbackMessage('Could not scroll to that message. Please try again.');
+      return;
+    }
+    request.attempts += 1;
+    const rowHeight = averageItemLength > 0 ? averageItemLength : ESTIMATED_MESSAGE_ROW_HEIGHT;
+    messageListRef.current?.scrollToOffset({ offset: Math.max(index * rowHeight - 80, 0), animated: false });
+    request.timer = setTimeout(() => {
+      if (!scrollToTarget(request) && jump.current === request) cancelMessageJump();
+    }, 110 * request.attempts);
+  }, [cancelMessageJump, messageListRef, pendingJumpIndexRef, scrollToTarget, setReplyJumpFeedbackMessage]);
+
+  const jumpToMessageById = useCallback((messageId, fallbackId = null, { notification = false } = {}) => {
+    cancelMessageJump();
+    const candidates = [...new Set([...collectMessageIdCandidates(messageId), ...collectMessageIdCandidates(fallbackId)])];
+    if (!candidates.length) return false;
+    const request = { candidates, attempts: 0, notification, fetching: true };
+    jump.current = request;
+    if (scrollToTarget(request)) return true;
+    const isCurrent = () => jump.current === request;
+    const unavailable = () => {
+      if (!isCurrent()) return;
+      cancelMessageJump();
+      setReplyJumpFeedbackMessage('This message is no longer available in this chat.');
+    };
+    // Never reveal a message hidden by local moderation through a reply tap.
+    if (late.current.messages.some(row => candidates.includes(row.id))) {
+      unavailable();
+      return false;
+    }
+    const fetchTarget = async () => {
+      for (const id of [...new Set([messageId, fallbackId].filter(Boolean))]) {
+        const result = await getChatMessageById({
+          tourId, messageId: id, isCurrent, scope: internalDriverChat ? 'internal' : 'group'
+        });
+        if (!isCurrent()) return;
+        if (!result?.success) throw new Error('Target unavailable');
+        if (!result.message) continue;
+        if (scrollToTarget(request)) return;
+        request.loadedId = result.message.id;
+        setMessages(current => mergeMessagesById([result.message], current));
+        return;
+      }
+      unavailable();
+    };
+    fetchTarget().catch(() => {
+      if (!isCurrent()) return;
+      if (notification) notificationTargetRef.current.status = 'retryable';
+      cancelMessageJump();
+      setReplyJumpFeedbackMessage('Could not load that message. Check your connection and try again.');
     });
-    return undefined;
-  }, [initialMessageId, internalDriverChat, jumpToMessageById, loading, notificationTargetKey, notificationTargetRef, setMessages, setReplyJumpFeedbackMessage, tourId, scopeKey]);
+    return false;
+  }, [cancelMessageJump, internalDriverChat, late, notificationTargetRef, scrollToTarget,
+    setMessages, setReplyJumpFeedbackMessage, tourId]);
+
+  useEffect(() => {
+    const request = jump.current;
+    if (!request?.loadedId) return;
+    request.loadedId = null;
+    if (!scrollToTarget(request)) {
+      cancelMessageJump();
+      setReplyJumpFeedbackMessage('This message is no longer available in this chat.');
+    }
+  }, [groupedMessages, cancelMessageJump, scrollToTarget, setReplyJumpFeedbackMessage]);
+
+  const notificationTargetKey = initialMessageId && tourId ? JSON.stringify([chatRoomKey, initialMessageId]) : null;
+  useEffect(() => {
+    notificationTargetRef.current = { key: notificationTargetKey, status: 'idle' };
+    return () => { if (jump.current?.notification) cancelMessageJump(); };
+  }, [notificationTargetKey, notificationTargetRef, cancelMessageJump]);
+  useEffect(() => {
+    if (!notificationTargetKey || loading) return;
+    const target = notificationTargetRef.current;
+    if (target.status === 'complete' || (target.status === 'retryable' && !isConnected)) return;
+    target.status = 'complete';
+    jumpToMessageById(initialMessageId, null, { notification: true });
+  }, [initialMessageId, isConnected, jumpToMessageById, loading, notificationTargetKey, notificationTargetRef, subscriptionRevision]);
+
+  const isJumpingToMessage = useCallback(() => Boolean(jump.current?.timer || jump.current?.fetching), []);
   Object.assign(late.current, {
-    jumpToMessageById,
-    retryMessageMedia,
-    notificationTargetKey
+    isJumpingToMessage, jumpToMessageById, retryMessageMedia, notificationTargetKey, handleScrollToIndexFailed, cancelMessageJump
   });
-  return {
-    jumpToMessageById,
-    notificationTargetKey
-  };
+  return { jumpToMessageById, notificationTargetKey, handleScrollToIndexFailed };
 }
