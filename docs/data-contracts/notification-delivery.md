@@ -290,6 +290,9 @@ a stale-pointer replay completes that handoff before deleting its pointer.
 - Cold-start responses wait for the restored account, role and feature state. A failed
   read acknowledgement does not replay successful navigation. The inbox can expand
   beyond the first eight updates and preserves stale data on partial read failures.
+- Install the additive session issuer rule for `marketingConsentRevision` before
+  deploying the writers. The issuer can write only a leaf named in the exact
+  session operation manifest. Ordinary clients cannot modify it.
 - Exercise acceptance, rejection and receipt loss with synthetic devices. Before a
   live release, use a consenting test installation to verify display, background and
   cold-start taps, permission recovery, opt-out, logout, and account switching on
