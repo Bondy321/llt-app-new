@@ -25,9 +25,9 @@ const hasDialableDigits = (phone) => (
 // ==================== SOS BUTTON COMPONENT ====================
 
 export default function createSafetySosActions(context) {
-  const { activeLiveLocationScopeRef, bookingData, checkOfflineQueue, confirmEmergencyCall, currentCoords, emergencyNumber, includeLocation, isConnected, liveLocationSharingRef, liveLocationUpdating, locationWatchRef, mode, mountedRef, openDialer, operationsNumber, principalId, sendSMS, setCurrentCoords, setLiveLocationLastUpdate, setLiveLocationSharing, setLiveLocationUpdating, setLocationAccuracy, setSosActive, setSosCountdown, setSosDeliveryState, sosActive, sosCoordsRef, sosCountdownRef, sosTimerRef, tourData, tourId, trustedContacts, userId, userName } = context;
+  const { activeLiveLocationScopeRef, bookingData, checkOfflineQueue, confirmEmergencyCall, emergencyNumber, includeLocation, isConnected, liveLocationSharingRef, liveLocationUpdating, locationWatchRef, mode, mountedRef, openDialer, operationsNumber, principalId, sendSMS, setLiveLocationLastUpdate, setLiveLocationSharing, setLiveLocationUpdating, setLocationAccuracy, setSosActive, setSosCountdown, setSosDeliveryState, sosActive, sosCoordsRef, sosCountdownRef, sosTimerRef, tourData, tourId, trustedContacts, userId, userName } = context;
   const startSOS = async () => {
-    if (sosActive) return;
+    if (sosActive || !mountedRef.current || sosTimerRef.current != null) return;
     logger.warn('SafetySupportScreen', 'SOS countdown activated', {
       mode,
       tourId,
@@ -42,11 +42,12 @@ export default function createSafetySosActions(context) {
     setSosActive(true);
     setSosCountdown(SOS_COUNTDOWN_SECONDS);
     sosCountdownRef.current = SOS_COUNTDOWN_SECONDS;
-    sosCoordsRef.current = currentCoords;
+    // Each countdown can attach only a fix requested by that countdown.
+    sosCoordsRef.current = null;
 
-    if (sosTimerRef.current) clearInterval(sosTimerRef.current);
-    sosTimerRef.current = setInterval(() => {
-      if (!mountedRef.current) return;
+    const isCurrent = () => mountedRef.current && sosTimerRef.current === timer;
+    const timer = setInterval(() => {
+      if (!isCurrent()) return;
       sosCountdownRef.current = Math.max(0, sosCountdownRef.current - 1);
       setSosCountdown(sosCountdownRef.current);
       if (sosCountdownRef.current === 0) {
@@ -57,17 +58,18 @@ export default function createSafetySosActions(context) {
       }
       Vibration.vibrate(100);
     }, 1000);
+    sosTimerRef.current = timer;
 
     // Capture location in parallel so emergency call options never wait on GPS.
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
+      if (!isCurrent()) return;
       if (status === 'granted') {
         const location = await Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.High,
         });
-        if (!mountedRef.current) return;
+        if (!isCurrent()) return;
         sosCoordsRef.current = location.coords;
-        setCurrentCoords(location.coords);
         setLocationAccuracy(location.coords.accuracy);
         logger.info('SafetySupportScreen', 'SOS location captured', {
           tourId,
@@ -156,12 +158,17 @@ export default function createSafetySosActions(context) {
         onPress: () => sendSMS(primaryContact.phone, smsMessage),
       });
     }
-    emergencyActions.push({ text: 'Cancel', style: 'cancel' });
+    // Android shows at most three buttons. Back and outside taps must still
+    // dismiss the sheet when the trusted-contact action uses the third slot.
+    if (Platform.OS !== 'android' || !primaryContact) {
+      emergencyActions.push({ text: 'Cancel', style: 'cancel' });
+    }
 
     Alert.alert(
       'Emergency options',
       `This app does not notify emergency services for you. If you need urgent help, call ${emergencyNumber} now.`,
-      emergencyActions
+      emergencyActions,
+      { cancelable: true }
     );
 
     // Recording and alert fanout run after options are shown. A slow or failed
@@ -238,6 +245,8 @@ export default function createSafetySosActions(context) {
     setLiveLocationUpdating(true);
 
     if (enabled) {
+      activeLiveLocationScopeRef.current = targetScope;
+      const current = () => mountedRef.current && activeLiveLocationScopeRef.current === targetScope;
       try {
         if (locationWatchRef.current) {
           locationWatchRef.current.remove();
@@ -245,8 +254,9 @@ export default function createSafetySosActions(context) {
         }
 
         const { status } = await Location.requestForegroundPermissionsAsync();
-        if (!mountedRef.current) return;
+        if (!current()) return;
         if (status !== 'granted') {
+          activeLiveLocationScopeRef.current = null;
           logger.warn('SafetySupportScreen', 'Live location permission denied', { tourId, status });
           Alert.alert('Permission Denied', 'Location permission is required for live sharing.');
           setLiveLocationUpdating(false);
@@ -257,20 +267,18 @@ export default function createSafetySosActions(context) {
         const location = await Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.High,
         });
-        if (!mountedRef.current) return;
-        setCurrentCoords(location.coords);
+        if (!current()) return;
         setLocationAccuracy(location.coords.accuracy);
 
         // Start watching
-        locationWatchRef.current = await Location.watchPositionAsync(
+        const watcher = await Location.watchPositionAsync(
           {
             accuracy: Location.Accuracy.Balanced,
             timeInterval: 10000, // Update every 10 seconds
             distanceInterval: 20, // Or when moved 20 meters
           },
           (location) => {
-            if (!mountedRef.current) return;
-            setCurrentCoords(location.coords);
+            if (!current() || !liveLocationSharingRef.current) return;
             setLocationAccuracy(location.coords.accuracy);
             updateLiveLocationSharing(
               tourId,
@@ -283,7 +291,7 @@ export default function createSafetySosActions(context) {
                   tourId,
                   userId: maskIdentifier(userId),
                 });
-              } else if (mountedRef.current) {
+              } else if (current() && liveLocationSharingRef.current) {
                 setLiveLocationLastUpdate(Date.now());
               }
             }).catch((error) => {
@@ -301,6 +309,12 @@ export default function createSafetySosActions(context) {
           }
         );
 
+        if (!current()) {
+          watcher.remove();
+          return;
+        }
+        locationWatchRef.current = watcher;
+
         // Initial update
         const shareStarted = await updateLiveLocationSharing(
           tourId,
@@ -308,14 +322,13 @@ export default function createSafetySosActions(context) {
           true,
           location.coords
         );
-        if (!mountedRef.current) return;
+        if (!current()) return;
         if (!shareStarted) {
           throw new Error('Live location update was not accepted');
         }
 
         setLiveLocationSharing(true);
         liveLocationSharingRef.current = true;
-        activeLiveLocationScopeRef.current = { tourId, userId };
         setLiveLocationLastUpdate(Date.now());
         logger.info('SafetySupportScreen', 'Live location sharing started', {
           tourId,
@@ -327,11 +340,12 @@ export default function createSafetySosActions(context) {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         }
       } catch (error) {
+        if (!current()) return;
+        activeLiveLocationScopeRef.current = null;
         if (locationWatchRef.current) {
           locationWatchRef.current.remove();
           locationWatchRef.current = null;
         }
-        if (!mountedRef.current) return;
         logger.error('SafetySupportScreen', 'Live location sharing start failed', {
           tourId,
           userId: maskIdentifier(userId),
@@ -341,6 +355,7 @@ export default function createSafetySosActions(context) {
       }
     } else {
       try {
+        liveLocationSharingRef.current = false;
         // Stop watching
         if (locationWatchRef.current) {
           locationWatchRef.current.remove();
@@ -352,7 +367,7 @@ export default function createSafetySosActions(context) {
           targetScope.userId,
           false
         );
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || targetScope !== activeLiveLocationScopeRef.current) return;
 
         if (shareStopped) {
           setLiveLocationSharing(false);
@@ -404,30 +419,19 @@ export default function createSafetySosActions(context) {
       locationWatchRef.current.remove();
       locationWatchRef.current = null;
     }
-    updateLiveLocationSharing(activeScope.tourId, activeScope.userId, false).then((stopped) => {
-      if (!mountedRef.current || !stopped) return;
-      activeLiveLocationScopeRef.current = null;
-      liveLocationSharingRef.current = false;
-      setLiveLocationSharing(false);
-      setLiveLocationLastUpdate(null);
+    activeLiveLocationScopeRef.current = null;
+    liveLocationSharingRef.current = false;
+    setLiveLocationUpdating(false);
+    setLiveLocationSharing(false);
+    setLiveLocationLastUpdate(null);
+    setLocationAccuracy(null);
+    updateLiveLocationSharing(activeScope.tourId, activeScope.userId, false).then(stopped => {
+      if (mountedRef.current && !stopped) {
+        Alert.alert('Previous location sharing', 'We could not confirm that sharing on the previous tour stopped. Disconnect cleanup remains active.');
+      }
     }).catch(() => {});
     return undefined;
   }, [tourId, userId]);
-
-  // Cleanup location watch on unmount
-  useEffect(() => {
-    return () => {
-      if (locationWatchRef.current) {
-        logger.debug('SafetySupportScreen', 'Live location watcher cleaned up', {
-          tourId,
-          userId: maskIdentifier(userId),
-        });
-        locationWatchRef.current.remove();
-      }
-    };
-  }, [tourId, userId]);
-
-  // ==================== REPORT HANDLERS ====================
 
   return { startSOS, confirmAccessibleSOS, cancelSOS, executeSOS, toggleLiveLocation };
 }

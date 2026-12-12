@@ -7,13 +7,15 @@ import {
   filterSafetyQueueForScope,
   getSafetyQueueEventId,
   getSafetyQueueScopeKey,
+  getSafetyAuthUser,
   getSafetyRetryDelayMs,
+  isCriticalSafetyEvent,
+  MAX_OFFLINE_SAFETY_EVENTS,
   logger,
   normalizeSafetyQueueScope,
   parseTimestampMs,
   readOfflineSafetyQueue,
   realtimeDb,
-  resolveAuthUid,
   resolveSafetyLogUserKey,
   safetyEventMatchesScope,
   withSafetyQueueMutationLock,
@@ -109,16 +111,21 @@ export async function queueOfflineSafetyEvent(payload) {
       throw scopeError;
     }
     try {
-    const queue = await readOfflineSafetyQueue();
-    const nextQueue = await writeOfflineSafetyQueue([...queue, {
-      ...payload,
-      sessionScope,
-      queueId: `safety_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`,
-      queuedAt: new Date().toISOString(),
-      retryCount: 0,
-      retryDisposition: SAFETY_RETRY_DISPOSITION.RETRYABLE,
-      nextRetryAtMs: null,
-    }]);
+      const queue = await readOfflineSafetyQueue();
+      if (queue.length >= MAX_OFFLINE_SAFETY_EVENTS && queue.every(isCriticalSafetyEvent) && !isCriticalSafetyEvent(payload)) {
+        throw Object.assign(new Error('Offline storage is full of critical reports'), {
+          code: 'SAFETY_QUEUE_FULL', retryable: false,
+        });
+      }
+      const nextQueue = await writeOfflineSafetyQueue([...queue, {
+        ...payload,
+        sessionScope,
+        queueId: `safety_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`,
+        queuedAt: new Date().toISOString(),
+        retryCount: 0,
+        retryDisposition: SAFETY_RETRY_DISPOSITION.RETRYABLE,
+        nextRetryAtMs: null,
+      }]);
       const ownedQueueLength = filterSafetyQueueForScope(nextQueue, sessionScope).length;
       await logger.info('Safety', 'Event queued for offline retry', {
         queueLength: ownedQueueLength,
@@ -141,15 +148,24 @@ export async function processOfflineQueue(scope, options = {}) {
   if (!normalizedScope || !replayScopeKey) {
     return { processed: 0, failed: 0, deferred: true, reason: 'scope_required' };
   }
-  if (activeSafetyQueueReplays.has(replayScopeKey)) {
-    return { processed: 0, failed: 0, deferred: true, reason: 'replay_in_progress' };
+  const replayUser = getSafetyAuthUser();
+  if (!replayUser?.uid || (scope.authUid && replayUser.uid !== scope.authUid)) {
+    return { processed: 0, failed: 0, deferred: true, reason: 'auth_required' };
   }
+  const active = activeSafetyQueueReplays.get(replayScopeKey);
+  if (active) return active;
 
-  activeSafetyQueueReplays.add(replayScopeKey);
+  const replay = replaySafetyQueue(replayUser, normalizedScope, manual, nowMs);
+  activeSafetyQueueReplays.set(replayScopeKey, replay);
   try {
-    const safetyLogUserKey = resolveSafetyLogUserKey();
-    if (!safetyLogUserKey) return { processed: 0, failed: 0, deferred: true };
+    return await replay;
+  } finally {
+    activeSafetyQueueReplays.delete(replayScopeKey);
+  }
+}
 
+async function replaySafetyQueue(replayUser, normalizedScope, manual, nowMs) {
+  try {
     const queue = await withSafetyQueueMutationLock(() => readOfflineSafetyQueue());
     const ownedQueue = filterSafetyQueueForScope(queue, normalizedScope);
     const retainedQueue = queue.filter((event) => !safetyEventMatchesScope(event, normalizedScope));
@@ -165,6 +181,10 @@ export async function processOfflineQueue(scope, options = {}) {
     const failedEventsById = new Map();
 
     for (const event of ownedQueue) {
+      if (getSafetyAuthUser() !== replayUser) {
+        deferred = ownedQueue.length - processed - failed;
+        break;
+      }
       const retryDisposition = event.retryDisposition || SAFETY_RETRY_DISPOSITION.RETRYABLE;
       const nextRetryAtMs = Number(event.nextRetryAtMs);
       if (!manual && retryDisposition === SAFETY_RETRY_DISPOSITION.REQUIRES_ATTENTION) {
@@ -225,21 +245,37 @@ export async function processOfflineQueue(scope, options = {}) {
   } catch (error) {
     await logger.error('Safety', 'Failed to process offline queue', { error: error.message });
     return { processed: 0, failed: 0, error: error.message };
-  } finally {
-    activeSafetyQueueReplays.delete(replayScopeKey);
   }
 }
 
-// Update live location sharing status
+// Stop must follow any in-flight disconnect registration and location write.
+// Later sessions for the same path must follow that Stop, including cancellation.
+const liveLocationWrites = new Map();
 export async function updateLiveLocationSharing(tourId, userId, isSharing, coords = null) {
-  const authUid = resolveAuthUid();
-  if (!tourId || !userId || !authUid || userId !== authUid) return false;
+  const owner = getSafetyAuthUser();
+  if (!tourId || !userId || owner?.uid !== userId) return false;
+  const key = JSON.stringify([tourId, userId]);
+  const previous = liveLocationWrites.get(key) || Promise.resolve();
+  const isCurrent = () => owner === getSafetyAuthUser() && (!isSharing || liveLocationWrites.get(key) === write);
+  const write = previous.catch(() => {}).then(() => writeLiveLocation(tourId, owner, isSharing, coords, isCurrent));
+  liveLocationWrites.set(key, write);
+  try {
+    return await write;
+  } finally {
+    if (liveLocationWrites.get(key) === write) liveLocationWrites.delete(key);
+  }
+}
+
+async function writeLiveLocation(tourId, owner, isSharing, coords, isCurrent) {
+  if (!isCurrent()) return false;
+  const authUid = owner.uid;
 
   try {
     const ref = realtimeDb.ref(`tours/${tourId}/liveTracking/${authUid}`);
     const disconnectHandler = typeof ref.onDisconnect === 'function' ? ref.onDisconnect() : null;
 
-    if (isSharing && coords) {
+    if (isSharing) {
+      if (!coords) return false;
       const latitude = Number(coords.latitude);
       const longitude = Number(coords.longitude);
       const accuracy = Number(coords.accuracy);
@@ -254,23 +290,19 @@ export async function updateLiveLocationSharing(tourId, userId, isSharing, coord
         throw new Error('Live location disconnect cleanup is unavailable');
       }
       await disconnectHandler.remove();
-      try {
-        await ref.set({
-          schemaVersion: 2,
-          isSharing: true,
-          coords: {
-            latitude,
-            longitude,
-            accuracy,
-          },
-          lastUpdate: { '.sv': 'timestamp' },
-          clientUpdatedAtMs: Date.now(),
-          userId: authUid,
-        });
-      } catch (error) {
-        await disconnectHandler.cancel?.().catch(() => {});
-        throw error;
-      }
+      if (!isCurrent()) return false;
+      await ref.set({
+        schemaVersion: 2,
+        isSharing: true,
+        coords: {
+          latitude,
+          longitude,
+          accuracy,
+        },
+        lastUpdate: { '.sv': 'timestamp' },
+        clientUpdatedAtMs: Date.now(),
+        userId: authUid,
+      });
     } else {
       // Keep the disconnect cleanup armed until the server confirms deletion.
       // If remove fails during a network transition, the scheduled cleanup is

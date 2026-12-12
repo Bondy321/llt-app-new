@@ -143,7 +143,7 @@ const SAFETY_RETRY_DISPOSITION = {
 };
 let safetyQueueMutationTail = Promise.resolve();
 let trustedContactsMutationTail = Promise.resolve();
-const activeSafetyQueueReplays = new Set();
+const activeSafetyQueueReplays = new Map();
 
 const REALTIME_KEY_INVALID_GLOBAL_PATTERN = /[.#$\/\[\]\x00-\x1F\x7F]/g;
 
@@ -161,13 +161,15 @@ const resolveAuthUid = () => {
   return typeof currentUid === 'string' && currentUid.trim() ? currentUid.trim() : null;
 };
 
+const getSafetyAuthUser = () => auth?.currentUser;
+
 const resolveSafetyLogUserKey = () => {
   const authUid = resolveAuthUid();
   return authUid ? safeRealtimeKey(authUid, 'authenticated_user') : null;
 };
 
 const isCriticalSafetyEvent = (event) => (
-  event?.isSOS === true || event?.severity === SEVERITY_LEVELS.CRITICAL
+  event?.isSOS === true || event?.category === SAFETY_CATEGORIES.SOS || event?.severity === SEVERITY_LEVELS.CRITICAL
 );
 
 const normalizeSafetyQueueScope = (scope) => {
@@ -288,7 +290,9 @@ const boundOfflineSafetyQueue = (events) => {
   // order so replay remains fair and deterministic.
   const critical = normalized.filter(isCriticalSafetyEvent).slice(-MAX_OFFLINE_SAFETY_EVENTS);
   const routineCapacity = Math.max(0, MAX_OFFLINE_SAFETY_EVENTS - critical.length);
-  const routine = normalized.filter((event) => !isCriticalSafetyEvent(event)).slice(-routineCapacity);
+  const routine = routineCapacity > 0
+    ? normalized.filter((event) => !isCriticalSafetyEvent(event)).slice(-routineCapacity)
+    : [];
   return [...critical, ...routine]
     .sort((left, right) => (
       (parseTimestampMs(left.queuedAt) ?? 0) - (parseTimestampMs(right.queuedAt) ?? 0)
@@ -402,6 +406,9 @@ const writeSafetyEventAtomically = async (payload, options = {}) => withSafetySu
     throw error;
   }
   const requestPayload = toRemoteSafetyPayload(payload, options);
+  // Older saved reports predate clientEventId. Use their durable queue identity
+  // and creation time before stripping local metadata and refreshing timestamp.
+  const clientEventId = safeRealtimeKey(payload.clientEventId || payload.queueId || createSafetyEventId());
   const response = await fetch(endpoint, {
     signal,
     method: 'POST',
@@ -412,22 +419,22 @@ const writeSafetyEventAtomically = async (payload, options = {}) => withSafetySu
     },
     body: JSON.stringify({
       ...requestPayload,
-      clientEventId: safeRealtimeKey(
-        requestPayload.clientEventId || requestPayload.queueId || createSafetyEventId(),
-        createSafetyEventId(),
-      ),
-      clientCreatedAtMs: parseTimestampMs(requestPayload.clientCreatedAt || requestPayload.timestamp) || Date.now(),
+      clientEventId,
+      clientCreatedAtMs: parseTimestampMs(payload.clientCreatedAt || payload.timestamp || payload.queuedAt) ?? Date.now(),
       processedFromQueue: options.processedFromQueue === true,
     }),
   });
   const result = await response.json().catch(() => null);
-  if (!response.ok || result?.success !== true) {
+  if (!response.ok || result?.success !== true || result.eventId !== clientEventId) {
     const reason = result?.reason || `HTTP_${response.status}`;
     const error = new Error('Safety report was not accepted by the submission service');
     error.code = reason;
-    error.retryable = reason === 'SUBMISSION_IN_PROGRESS'
+    error.retryable = response.ok
+      || reason === 'SUBMISSION_IN_PROGRESS'
       || reason === 'TRY_AGAIN_LATER'
       || response.status === 401
+      || response.status === 408
+      || response.status === 429
       || response.status >= 500;
     throw error;
   }
@@ -496,7 +503,9 @@ export {
   filterSafetyQueueForScope,
   getSafetyQueueEventId,
   getSafetyQueueScopeKey,
+  getSafetyAuthUser,
   getSafetyRetryDelayMs,
+  isCriticalSafetyEvent,
   logger,
   normalizeOfflineSafetyEvent,
   normalizeSafetyQueueScope,

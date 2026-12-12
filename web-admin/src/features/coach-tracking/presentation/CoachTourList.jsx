@@ -5,15 +5,15 @@ import { formatCoachTime, formatPositionAge } from '../../../utils/coachTracking
 export const COACH_LIST_PAGE_SIZE = 50;
 
 export default function CoachTourList({ rows, totalRows, selectedTour, currentPage, onPageChange, onSelect,
-  filtered, onClearFilters, loading, error }) {
+  filtered, onClearFilters, confirmed }) {
   const visible = rows.slice((currentPage - 1) * COACH_LIST_PAGE_SIZE, currentPage * COACH_LIST_PAGE_SIZE);
   return <Paper withBorder radius="md" className="coach-tour-list">
     <Group justify="space-between" p="md"><div><Text fw={700}>Tours and assigned drivers</Text><Text size="sm" c="dimmed">
-      {rows.length === totalRows ? `${rows.length} tours` : `${rows.length} of ${totalRows} tours match`}
+      {!confirmed && !rows.length ? 'Fleet results unconfirmed' : rows.length === totalRows ? `${rows.length} tours` : `${rows.length} of ${totalRows} tours match`}
       {rows.length > COACH_LIST_PAGE_SIZE ? ` · showing ${(currentPage - 1) * COACH_LIST_PAGE_SIZE + 1}–${Math.min(currentPage * COACH_LIST_PAGE_SIZE, rows.length)}` : ''}</Text></div>
       {filtered ? <Button size="xs" variant="subtle" onClick={onClearFilters}>Clear filters</Button> : null}</Group>
-    {!loading && rows.length === 0 ? <div className="coach-empty"><IconBus size={36} color="#64748b" />
-      <Text fw={600}>{totalRows ? 'No tours match these filters' : error ? 'Tracking data is unavailable' : 'No assigned tours or shared locations yet'}</Text>
+    {confirmed && rows.length === 0 ? <div className="coach-empty"><IconBus size={36} color="#64748b" />
+      <Text fw={600}>{totalRows ? 'No tours match these filters' : 'No assigned tours or shared locations yet'}</Text>
       <Text size="sm" c="dimmed">{totalRows ? 'Try a different tour name or sharing status.' : 'Assigned tours appear here even before a driver starts sharing a position.'}</Text></div> : null}
     <div className="coach-list-rows">{visible.map(row => <button type="button" key={row.tourId} className={`coach-tour-row${selectedTour === row.tourId ? ' coach-tour-row--selected' : ''}`}
       onClick={() => onSelect(row.tourId)} aria-label={`View ${row.tourCode}, ${row.name}`} aria-pressed={selectedTour === row.tourId}>
