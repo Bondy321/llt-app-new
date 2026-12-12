@@ -1,6 +1,6 @@
-import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import PassengerManifestView from './PassengerManifestView';
-import usePassengerManifestPresentation, { priorityRank, computeStats, getUnresolvedBookingCount } from './usePassengerManifestPresentation';
+import usePassengerManifestPresentation, { computeStats, getUnresolvedBookingCount } from './usePassengerManifestPresentation';
 import { Alert, Linking, Keyboard } from 'react-native';
 import { getTourManifest, updateManifestBooking, MANIFEST_STATUS } from '../../services/bookingServiceRealtime';
 import offlineSyncService from '../../services/offlineSyncService';
@@ -13,8 +13,14 @@ import useManifestStatusFeedback from './useManifestStatusFeedback';
 const { normalizeSyncState } = require('../../utils/manifestSyncState');
 const { normalizeTourId } = require('../../services/tourIdentityService');
 const { toTelephoneUrl } = require('../../utils/bookingLeadPhone');
-export default function PassengerManifestController({ route, navigation, driverTourPack = null, isConnected = true }) {
-  const { tourId, actorPrincipalId, authUid, offlineCacheOwnerId, sessionGeneration = 0 } = route.params;
+export default function PassengerManifestController(props) {
+  const { tourId, actorPrincipalId, authUid, offlineCacheOwnerId, sessionGeneration = 0 } = props.route.params;
+  const scopeKey = JSON.stringify([authUid, actorPrincipalId, normalizeTourId(tourId), offlineCacheOwnerId, sessionGeneration]);
+  return <ScopedManifest key={scopeKey} {...props} />;
+}
+
+function ScopedManifest({ route, navigation, driverTourPack = null, isConnected = true }) {
+  const { tourId, actorPrincipalId, authUid, offlineCacheOwnerId } = route.params;
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [manifestData, setManifestData] = useState({ bookings: [], stats: {} });
@@ -34,8 +40,6 @@ export default function PassengerManifestController({ route, navigation, driverT
   const [statusFeedback, setStatusFeedback] = useState(null);
   const mountedRef = useRef(true);
   const manifestLoadSeqRef = useRef(0);
-  const scopeKey = `${authUid || ''}|${actorPrincipalId || ''}|${normalizeTourId(tourId)}|${String(offlineCacheOwnerId || '').trim().toUpperCase()}|${sessionGeneration}`;
-  const activeScopeKeyRef = useRef(scopeKey);
   const manifestSourceRef = useRef('none');
   const cacheScopeEnabled = /^D-[A-Z0-9_-]+$/.test(String(offlineCacheOwnerId || '').trim().toUpperCase());
   const manifestQueueScope = useMemo(() => {
@@ -61,10 +65,9 @@ export default function PassengerManifestController({ route, navigation, driverT
 
   const loadManifest = useCallback(async () => {
     const requestSeq = ++manifestLoadSeqRef.current;
-    const requestScope = scopeKey;
     const canApplyRequest = () => mountedRef.current
-      && requestSeq === manifestLoadSeqRef.current
-      && activeScopeKeyRef.current === requestScope;
+      && requestSeq === manifestLoadSeqRef.current;
+    if (!canApplyRequest()) return null;
 
     logger.info('PassengerManifest', 'Manifest load started', { tourId });
     try {
@@ -110,7 +113,7 @@ export default function PassengerManifestController({ route, navigation, driverT
         setRefreshing(false);
       }
     }
-  }, [cacheScopeEnabled, offlineCacheOwnerId, scopeKey, tourId, manifestQueueScope]);
+  }, [cacheScopeEnabled, offlineCacheOwnerId, tourId, manifestQueueScope]);
 
   const handleRefresh = async () => {
     logger.info('PassengerManifest', 'Pull refresh started', { tourId });
@@ -119,35 +122,32 @@ export default function PassengerManifestController({ route, navigation, driverT
   };
 
   useEffect(() => {
-    activeScopeKeyRef.current = scopeKey;
     manifestLoadSeqRef.current += 1;
-    setManifestData({ bookings: [], stats: {} }); setManifestConflict(null); setStatusFeedback(null);
-    setLoading(true); manifestSourceRef.current = 'none'; setManifestSource('none');
     let cancelled = false;
     const loadCacheThenRemote = async () => {
       const cached = cacheScopeEnabled
         ? await driverManifestCache.get({ tourId, driverId: offlineCacheOwnerId })
         : { success: true, data: null };
-      if (!cancelled && activeScopeKeyRef.current === scopeKey && cached.success && cached.data) {
+      if (!cancelled && cached.success && cached.data) {
         setManifestData(cached.data);
         if (cached.data.lastReconciliation) setManifestConflict(cached.data.lastReconciliation);
         manifestSourceRef.current = 'cache';
         setManifestSource('cache');
         setLoading(false);
       }
-      if (!cancelled && activeScopeKeyRef.current === scopeKey) await loadManifest();
+      if (!cancelled) await loadManifest();
     };
     loadCacheThenRemote();
     return () => {
       cancelled = true;
       manifestLoadSeqRef.current += 1;
     };
-  }, [cacheScopeEnabled, loadManifest, offlineCacheOwnerId, scopeKey, tourId]);
+  }, [cacheScopeEnabled, loadManifest, offlineCacheOwnerId, tourId]);
 
   useEffect(() => {
     if (!cacheScopeEnabled) return undefined;
     return driverManifestCache.subscribe({ tourId, driverId: offlineCacheOwnerId }, ({ snapshot, reason }) => {
-      if (!mountedRef.current || activeScopeKeyRef.current !== scopeKey) return;
+      if (!mountedRef.current) return;
       if (reason === 'reconciliation') manifestLoadSeqRef.current += 1;
       setManifestData(snapshot); setLoading(false); setRefreshing(false);
       if (reason === 'reconciliation') setManifestConflict(snapshot.lastReconciliation || null);
@@ -156,7 +156,7 @@ export default function PassengerManifestController({ route, navigation, driverT
         showStatusFeedback({ variant: 'warning', message: `Booking ${snapshot.lastReconciliation.bookingRef} kept the newer server status. Review the protected update below.` });
       }
     });
-  }, [cacheScopeEnabled, offlineCacheOwnerId, scopeKey, showStatusFeedback, tourId]);
+  }, [cacheScopeEnabled, offlineCacheOwnerId, showStatusFeedback, tourId]);
 
   useEffect(() => {
     const activeTourId = normalizeTourId(tourId);
@@ -174,12 +174,16 @@ export default function PassengerManifestController({ route, navigation, driverT
       });
     }, manifestQueueScope ? { scope: manifestQueueScope } : undefined);
     return () => unsubscribe?.();
-  }, [manifestQueueScope, scopeKey, tourId]);
+  }, [manifestQueueScope, tourId]);
 
-  useEffect(() => () => {
-    mountedRef.current = false;
-    manifestLoadSeqRef.current += 1;
-    clearFeedbackTimeout();
+  // Retire callbacks at commit, including native alerts that outlive the sheet.
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      manifestLoadSeqRef.current += 1;
+      clearFeedbackTimeout();
+    };
   }, [clearFeedbackTimeout]);
 
   const {
@@ -226,7 +230,7 @@ export default function PassengerManifestController({ route, navigation, driverT
 
   const handlePhoneBooking = () => {
     const telephoneUrl = toTelephoneUrl(selectedBookingPhone);
-    if (!telephoneUrl || !selectedBooking) return;
+    if (!mountedRef.current || !telephoneUrl || !selectedBooking) return;
 
     logger.info('PassengerManifest', 'Booking lead phone handoff started', {
       tourId,
@@ -243,8 +247,8 @@ export default function PassengerManifestController({ route, navigation, driverT
   };
 
   const submitUpdate = async (passengerStatuses) => {
-    if (!selectedBooking) return;
-    const canApply = () => mountedRef.current && activeScopeKeyRef.current === scopeKey;
+    if (!mountedRef.current || !selectedBooking) return;
+    const canApply = () => mountedRef.current;
 
     try {
       setActionLoading(true);
@@ -363,7 +367,6 @@ export default function PassengerManifestController({ route, navigation, driverT
         const boardedDelta = Math.max(0, afterStats.checkedIn - beforeStats.checkedIn);
         const noShowDelta = Math.max(0, afterStats.noShows - beforeStats.noShows);
         const unresolvedDelta = beforeUnresolved - unresolvedCount;
-        const nextBooking = (refreshedManifest.bookings || []).find((booking) => priorityRank(booking.status) === 0) || null;
 
         const parts = [];
         if (boardedDelta > 0) parts.push(`${boardedDelta} passenger${boardedDelta === 1 ? '' : 's'} boarded`);
@@ -378,7 +381,7 @@ export default function PassengerManifestController({ route, navigation, driverT
         showStatusFeedback({
           variant: result?.conflict ? 'warning' : 'success',
           message: result?.conflictMessage || `${parts.join(' - ')}. ${unresolvedSummary}${syncSuffix}`,
-          nextBooking,
+          offerNextBooking: true,
           unresolvedDelta,
           syncStateLabel,
           autoDismissMs: 4000,
@@ -433,7 +436,8 @@ export default function PassengerManifestController({ route, navigation, driverT
 
 
   const handleSyncNow = async ({ isManualRefresh = false } = {}) => {
-    const canApply = () => mountedRef.current && activeScopeKeyRef.current === scopeKey;
+    const canApply = () => mountedRef.current;
+    if (!canApply()) return;
     if (!isManualRefresh) {
       setRefreshing(true);
     }
@@ -557,7 +561,7 @@ export default function PassengerManifestController({ route, navigation, driverT
   };
 
   const confirmAllNoShow = () => {
-    if (!selectedBooking || actionLoading) return;
+    if (!mountedRef.current || !selectedBooking || actionLoading) return;
     const passengerCount = selectedBooking.passengerNames?.length || 0;
     Alert.alert(
       'Mark this booking as no-show?',
@@ -570,6 +574,7 @@ export default function PassengerManifestController({ route, navigation, driverT
   };
 
   const handleRetryFailed = async () => {
+    if (!mountedRef.current) return;
     logger.info('PassengerManifest', 'Retry failed manifest actions started', { tourId });
     await offlineSyncService.retryFailedActions({
       types: ['MANIFEST_UPDATE'],
@@ -588,7 +593,8 @@ export default function PassengerManifestController({ route, navigation, driverT
       modalVisible, navigation, nextPriorityBooking, partialMode, partialStatuses, queueDescriptor, refreshing,
       resolutionStats, resultsDescriptor, searchQuery, sectionListData, selectedBooking, selectedBookingPhone,
       setFiltersOpen, setManifestConflict, setModalVisible, setPartialMode, setSearchQuery, setStatusFilter,
-      showHeaderProgressRow, showStatusFeedback, sortedFilteredBookings, statusFeedback, statusFilter,
+      showHeaderProgressRow, showStatusFeedback, sortedFilteredBookings, statusFeedback: statusFeedback?.offerNextBooking
+        ? { ...statusFeedback, nextBooking: nextPriorityBooking } : statusFeedback, statusFilter,
       totalStats, tourId, unresolvedDescriptor, updatePassengerStatus,
     }} />
   );

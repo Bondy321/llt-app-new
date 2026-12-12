@@ -134,12 +134,12 @@ const renderHeader = () => (
           <MaterialCommunityIcons name="magnify" size={18} color={COLORS.muted} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Search passenger or booking..."
+            placeholder="Passenger, booking or pickup..."
             placeholderTextColor={THEME.textMuted}
             value={searchQuery}
             onChangeText={setSearchQuery}
             autoCapitalize="characters"
-            accessibilityLabel="Search passengers or bookings"
+            accessibilityLabel="Search passengers, bookings or pickup points"
           />
           {searchQuery.length > 0 && (
             <TouchableOpacity
@@ -298,9 +298,11 @@ const renderHeader = () => (
                 syncState={getBookingSyncState(bookingSyncState, item.id) || 'synced'}
               />
             )}
-            renderSectionHeader={({ section: { title } }) => (
+            keyboardShouldPersistTaps="handled"
+            renderSectionHeader={({ section: { title, waiting, totalPax } }) => (
               <View style={styles.sectionHeader}>
                 <Text style={styles.sectionTitle}>{title}</Text>
+                <Text style={styles.sectionCount}>{waiting} awaiting boarding · {totalPax} {totalPax === 1 ? 'passenger' : 'passengers'}{isNarrowedView ? ' shown' : ''}</Text>
               </View>
             )}
             contentContainerStyle={styles.listContent}

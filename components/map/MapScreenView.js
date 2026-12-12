@@ -53,7 +53,6 @@ export default function MapScreenView({
   errorMsg,
   driverLocationPoint,
   driverLocationPresentation,
-  etaMinutes,
   fadeAnim,
   freshnessConfig,
   getInitialRegion,
@@ -346,30 +345,17 @@ export default function MapScreenView({
                     </View>
 
                     {/* Metrics */}
-                    {(distanceKm !== null || etaMinutes !== null) && (
+                    {distanceKm !== null && (
                       <View style={styles.metricsContainer}>
-                        {distanceKm !== null && (
-                          <View style={styles.metricCard}>
-                            <MaterialCommunityIcons name="map-marker-distance" size={24} color={COLORS.primaryBlue} />
-                            <View style={styles.metricTextContainer}>
-                              <Text style={styles.metricValue}>
-                                {distanceKm < 1 ? `${Math.round(distanceKm * 1000)}m` : `${distanceKm.toFixed(1)}km`}
-                              </Text>
-                              <Text style={styles.metricLabel}>Distance</Text>
-                            </View>
+                        <View style={styles.metricCard}>
+                          <MaterialCommunityIcons name="map-marker-distance" size={24} color={COLORS.primaryBlue} />
+                          <View style={styles.metricTextContainer}>
+                            <Text style={styles.metricValue}>
+                              {distanceKm < 1 ? `${Math.round(distanceKm * 1000)} m` : `${distanceKm.toFixed(1)} km`}
+                            </Text>
+                            <Text style={styles.metricLabel}>Straight-line distance from you</Text>
                           </View>
-                        )}
-                        {etaMinutes !== null && (
-                          <View style={[styles.metricCard, styles.metricCardAccent]}>
-                            <MaterialCommunityIcons name="clock-fast" size={24} color={COLORS.white} />
-                            <View style={styles.metricTextContainer}>
-                              <Text style={[styles.metricValue, { color: COLORS.white }]}>
-                                {etaMinutes < 60 ? `${etaMinutes} min` : `${Math.floor(etaMinutes/60)}h ${etaMinutes%60}m`}
-                              </Text>
-                              <Text style={[styles.metricLabel, { color: 'rgba(255,255,255,0.8)' }]}>Est. Travel</Text>
-                            </View>
-                          </View>
-                        )}
+                        </View>
                       </View>
                     )}
 

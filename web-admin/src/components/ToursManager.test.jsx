@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 
@@ -370,4 +370,38 @@ it('keeps an exact result outside the bounded window live through edits and dele
   expect(screen.getByTestId('location-search')).toHaveTextContent('?q=OUTSIDE');
   mounted.unmount();
   expect(exactUnsubscribe).toHaveBeenCalledTimes(1);
+});
+
+it('lets an operator type multiple words across the tour name and driver and retain the link', async () => {
+  currentToursFixture = {
+    A: { ...toursFixture.TOUR_1, name: 'Isle of Skye', driverName: 'Moira' },
+    B: { ...toursFixture.TOUR_2, name: 'Skye Explorer', driverName: 'David' },
+  };
+  renderAt('?source=board');
+  const input = await screen.findByPlaceholderText('Search tours, codes, drivers...');
+  for (const character of 'skye moira') {
+    fireEvent.change(input, { target: { value: input.value + character } });
+  }
+  expect(input).toHaveValue('skye moira');
+  expect(screen.getByText('Isle of Skye')).toBeInTheDocument();
+  expect(screen.queryByText('Skye Explorer')).not.toBeInTheDocument();
+  expect(screen.getByTestId('location-search')).toHaveTextContent('?source=board&q=skye+moira');
+});
+
+it('shows the next departures first and keeps a valid page after live removals', async () => {
+  currentToursFixture = Object.fromEntries(Object.entries(toursFixture).reverse().map(([id, tour]) => {
+    const day = id.slice(5).padStart(2, '0');
+    return [id, { ...tour, startDate: day + '/01/2099', endDate: day + '/01/2099' }];
+  }));
+  renderAt();
+  expect(await screen.findByText('Tour 1')).toBeInTheDocument();
+  expect(screen.queryByText('Tour 13')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '2' }));
+  expect(screen.getByText('Tour 13')).toBeInTheDocument();
+  const [, deliverWindow] = mockOnValue.mock.calls.find(([reference]) => reference.path === 'tours');
+  const remaining = { TOUR_2: currentToursFixture.TOUR_2, TOUR_1: currentToursFixture.TOUR_1 };
+  act(() => deliverWindow({ val: () => remaining, size: 2 }));
+  expect(screen.getByText('Showing 2 of 2 tours')).toBeInTheDocument();
+  expect(screen.getByText('Tour 1').compareDocumentPosition(screen.getByText('Tour 2')))
+    .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });

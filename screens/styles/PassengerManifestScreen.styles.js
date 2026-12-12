@@ -386,6 +386,8 @@ export default function createPassengerManifestScreenStyles({ StyleSheet, COLORS
     fontSize: 13,
   },
 
+  sectionCount: { color: COLORS.primaryDark, fontSize: 12 },
+
   // Modal Styles
   modalOverlay: {
     flex: 1,

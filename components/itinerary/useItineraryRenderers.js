@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import MaterialCommunityIcons from '@expo/vector-icons/build/MaterialCommunityIcons.js';
 import createItineraryScreenStyles from '../../screens/styles/ItineraryScreen.styles';
-import { buildItineraryItems } from '../../utils/itineraryPresentation';
+import { indexItineraryDays, searchItineraryDays } from './itinerarySearch';
 import { FONT_WEIGHT, RADIUS, SHADOWS, SPACING } from '../../theme';
 import { COLORS } from './itineraryPresentation';
 import useItinerarySyncPresentation from './useItinerarySyncPresentation';
@@ -10,7 +10,7 @@ import useItinerarySyncPresentation from './useItinerarySyncPresentation';
 const styles = createItineraryScreenStyles({ StyleSheet, COLORS, FONT_WEIGHT, Platform, RADIUS, SHADOWS, SPACING });
 
 export default function useItineraryRenderers(context) {
-  const { beginEditing, checkingForUpdates, dataSource, editedItinerary, errorMessage, filteredItinerary,
+  const { beginEditing, checkingForUpdates, dataSource, editedItinerary, errorMessage, formatDayLabel,
     formatShortDate, freshnessNow, getDayDate, handleJumpToDay, isDriver, isEditing, itinerary,
     lastSyncedAt, passengerTripNowMs, passengerTripPart, refreshing, searchQuery, setSearchQuery,
     todaysDayNumber, tourDayContext, tourName } = context;
@@ -80,10 +80,17 @@ export default function useItineraryRenderers(context) {
     );
   };
 
-  const dataToRender = isEditing ? editedItinerary : (searchQuery ? filteredItinerary : itinerary);
-  const visibleDays = useMemo(() => dataToRender?.days || [], [dataToRender?.days]);
+  const document = isEditing ? editedItinerary : itinerary;
+  const indexedDays = useMemo(
+    () => indexItineraryDays(document?.days, formatDayLabel, getDayDate),
+    [document?.days, formatDayLabel, getDayDate],
+  );
+  const { visibleDays, timelineItemsByDay } = useMemo(
+    () => searchItineraryDays(indexedDays, isSearchActive ? searchQuery : ''),
+    [indexedDays, isSearchActive, searchQuery],
+  );
   const itineraryDayCount = itinerary?.days?.length || 0;
-  const displayTitle = tourName || dataToRender?.title || itinerary?.title || 'Tour itinerary';
+  const displayTitle = tourName || document?.title || itinerary?.title || 'Tour itinerary';
 
   const { syncAccessibilityLabel, syncStatus } = useItinerarySyncPresentation({
     checkingForUpdates,
@@ -135,15 +142,6 @@ export default function useItineraryRenderers(context) {
       label: 'Dates to be confirmed',
     };
   }, [formatShortDate, getDayDate, itineraryDayCount, todaysDayNumber, tourDayContext]);
-
-  const timelineItemsByDay = useMemo(() => {
-    const itemsByDay = {};
-    visibleDays.forEach((dayData, dayIndex) => {
-      const dayNumber = dayData?.day || dayIndex + 1;
-      itemsByDay[dayNumber] = buildItineraryItems(dayData?.content || '');
-    });
-    return itemsByDay;
-  }, [visibleDays]);
 
   const renderHeaderSummary = () => {
     if (isEditing) return null;
@@ -283,7 +281,6 @@ export default function useItineraryRenderers(context) {
   };
 
   return {
-    dataToRender,
     displayTitle,
     isSearchActive,
     renderDayRail,

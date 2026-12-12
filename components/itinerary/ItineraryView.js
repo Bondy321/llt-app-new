@@ -31,7 +31,7 @@ export function ItineraryLoadingView({ onBack, renderLoadingSkeleton, tourName }
 }
 export default function ItineraryView(props) {
   const {
-    beginEditing, collapsedDays, dataSource, dataToRender, displayTitle, editConflict, errorMessage,
+    beginEditing, collapsedDays, dataSource, displayTitle, editConflict, errorMessage,
     expandAll, formatDayLabel, formatShortDate, getDayDate, handleAddDay, handleCancelEdit,
     handleDuplicateDay, handleEditDayContent, handleExportToCalendar, handleJumpToDay,
     handleKeepDraftAfterConflict, handleRemoveDay, handleSaveChanges, handleUseLatestItinerary,
@@ -149,14 +149,15 @@ return (
             <MaterialCommunityIcons name="magnify" size={20} color={COLORS.secondaryText} />
             <TextInput
               style={styles.searchInput}
-              placeholder="Search itinerary..."
+              accessibilityLabel="Search by activity, day or date"
+              placeholder="Search activity, day or date"
               placeholderTextColor={COLORS.secondaryText}
               value={searchQuery}
               onChangeText={setSearchQuery}
               autoFocus
             />
             {searchQuery.length > 0 && (
-              <TouchableOpacity onPress={() => setSearchQuery('')}>
+              <TouchableOpacity onPress={() => setSearchQuery('')} accessibilityRole="button" accessibilityLabel="Clear search text">
                 <MaterialCommunityIcons name="close-circle" size={20} color={COLORS.secondaryText} />
               </TouchableOpacity>
             )}
@@ -166,7 +167,7 @@ return (
         {renderHeaderSummary()}
 
         {/* QUICK TOOLBAR */}
-        {!isEditing && itinerary?.days?.length > 0 && (
+        {!isEditing && !isSearchActive && itinerary?.days?.length > 0 && (
           <View style={styles.toolbar}>
             <TouchableOpacity onPress={toggleExpandAll} style={styles.toolbarButton}>
               <MaterialCommunityIcons
@@ -179,12 +180,12 @@ return (
               </Text>
             </TouchableOpacity>
 
-            <TouchableOpacity onPress={() => handleJumpToDay(todaysDayNumber || visibleDays[0]?.day || 1)} style={styles.toolbarButton}>
+            {todaysDayNumber && <TouchableOpacity onPress={() => handleJumpToDay(todaysDayNumber)} style={styles.toolbarButton}>
               <MaterialCommunityIcons name="calendar-today" size={18} color={COLORS.white} />
               <Text style={styles.toolbarText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>
                 Today
               </Text>
-            </TouchableOpacity>
+            </TouchableOpacity>}
 
             <TouchableOpacity onPress={handleExportToCalendar} style={styles.toolbarButton}>
               <MaterialCommunityIcons name="export-variant" size={18} color={COLORS.white} />
@@ -350,11 +351,11 @@ return (
           </View>
         )}
 
-        {(!dataToRender?.days || dataToRender.days.length === 0) ? (
+        {visibleDays.length === 0 ? (
           renderEmptyState()
         ) : (
           <>
-            {dataToRender.days.map((dayData, dayIndex) => {
+            {visibleDays.map((dayData, dayIndex) => {
               const dayNumber = dayData?.day || dayIndex + 1;
               const isCollapsed = !isEditing && !isSearchActive && collapsedDays[dayNumber];
               const dayLabel = formatDayLabel(dayNumber);

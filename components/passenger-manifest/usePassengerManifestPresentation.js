@@ -5,25 +5,27 @@ import { pickupTimeToMinutes } from '../../services/pickupTimeParser';
 import { buildBookingLeadPhoneIndex, normalizeBookingReference } from '../../utils/bookingLeadPhone';
 import { HEADER_WIDGETS_VISIBLE } from './passengerManifestPresentation';
 
-export const priorityRank = (status) => {
-  if (status === MANIFEST_STATUS.PENDING || status === MANIFEST_STATUS.PARTIAL) return 0;
-  if (status === MANIFEST_STATUS.BOARDED) return 1;
-  return 2;
+const bookingHeadcount = (booking) => {
+  const totalPax = booking.passengerNames?.length || 0;
+  let checkedIn = 0;
+  let noShows = 0;
+  for (let index = 0; index < totalPax; index += 1) {
+    // When a per-passenger roster exists, missing or review-required entries remain outstanding.
+    const status = booking.hasPassengerStatuses
+      ? booking.passengerStatus?.[index]
+      : booking.status;
+    if (status === MANIFEST_STATUS.BOARDED) checkedIn += 1;
+    if (status === MANIFEST_STATUS.NO_SHOW) noShows += 1;
+  }
+  return { totalPax, checkedIn, noShows, waiting: totalPax - checkedIn - noShows };
 };
 
 export const computeStats = (bookings = []) => bookings.reduce((acc, booking) => {
-  const paxCount = booking.passengerNames?.length || 0;
+  const { totalPax, checkedIn, noShows } = bookingHeadcount(booking);
   acc.totalBookings += 1;
-  acc.totalPax += paxCount;
-  if (booking.hasPassengerStatuses && Array.isArray(booking.passengerStatus) && booking.passengerStatus.length > 0) {
-    booking.passengerStatus.forEach((status) => {
-      if (status === MANIFEST_STATUS.BOARDED) acc.checkedIn += 1;
-      if (status === MANIFEST_STATUS.NO_SHOW) acc.noShows += 1;
-    });
-  } else {
-    if (booking.status === MANIFEST_STATUS.BOARDED) acc.checkedIn += paxCount;
-    if (booking.status === MANIFEST_STATUS.NO_SHOW) acc.noShows += paxCount;
-  }
+  acc.totalPax += totalPax;
+  acc.checkedIn += checkedIn;
+  acc.noShows += noShows;
   return acc;
 }, { totalBookings: 0, totalPax: 0, checkedIn: 0, noShows: 0 });
 
@@ -38,7 +40,7 @@ const matchesSearch = (booking, query) => {
 };
 
 export const getUnresolvedBookingCount = (bookings = []) => bookings
-  .filter((booking) => priorityRank(booking.status) === 0)
+  .filter((booking) => bookingHeadcount(booking).waiting > 0)
   .length;
 
 export default function usePassengerManifestPresentation({
@@ -53,13 +55,14 @@ export default function usePassengerManifestPresentation({
   const filteredBookings = useMemo(() => {
     const query = searchQuery.trim();
     return manifestData.bookings.filter((booking) => {
-      const statusPass = statusFilter === 'ALL' || booking.status === statusFilter;
+      const statusPass = statusFilter === 'ALL' || booking.status === statusFilter
+        || (statusFilter === 'AWAITING' && bookingHeadcount(booking).waiting > 0);
       return statusPass && matchesSearch(booking, query);
     });
   }, [manifestData.bookings, searchQuery, statusFilter]);
 
   const sortedFilteredBookings = useMemo(() => [...filteredBookings].sort((a, b) => {
-    const priorityDelta = priorityRank(a.status) - priorityRank(b.status);
+    const priorityDelta = Number(bookingHeadcount(b).waiting > 0) - Number(bookingHeadcount(a).waiting > 0);
     if (priorityDelta !== 0) return priorityDelta;
     const pickupDelta = pickupTimeToMinutes(a.pickupTime) - pickupTimeToMinutes(b.pickupTime);
     return pickupDelta !== 0 ? pickupDelta : a.id.localeCompare(b.id);
@@ -68,23 +71,26 @@ export default function usePassengerManifestPresentation({
   const sectionListData = useMemo(() => {
     const groups = new Map();
     sortedFilteredBookings.forEach((booking) => {
-      const unresolved = priorityRank(booking.status) === 0;
+      const { waiting, totalPax } = bookingHeadcount(booking);
       const pickupLabel = booking.pickupTime || 'TBA';
       const pickupLocation = String(booking.pickupLocation || '').trim() || 'Pickup point unavailable';
       const key = `${pickupLocation.toUpperCase()}__${pickupLabel.toUpperCase()}`;
       if (!groups.has(key)) groups.set(key, {
         title: `${pickupLocation} - ${pickupLabel}`,
         data: [],
-        unresolved,
+        key,
+        waiting: 0,
+        totalPax: 0,
         pickupLabel,
         pickupLocation,
       });
       const group = groups.get(key);
-      group.unresolved = group.unresolved || unresolved;
+      group.waiting += waiting;
+      group.totalPax += totalPax;
       group.data.push(booking);
     });
     return [...groups.values()].sort((a, b) => {
-      if (a.unresolved !== b.unresolved) return a.unresolved ? -1 : 1;
+      if (Boolean(a.waiting) !== Boolean(b.waiting)) return a.waiting ? -1 : 1;
       const pickupDelta = pickupTimeToMinutes(a.pickupLabel) - pickupTimeToMinutes(b.pickupLabel);
       return pickupDelta !== 0 ? pickupDelta : a.pickupLocation.localeCompare(b.pickupLocation);
     });
@@ -99,8 +105,8 @@ export default function usePassengerManifestPresentation({
     return { resolved, unresolved, total, completionPercent: total === 0 ? 0 : Math.round((resolved / total) * 100) };
   }, [filteredStats]);
   const nextPriorityBooking = useMemo(
-    () => sortedFilteredBookings.find((booking) => priorityRank(booking.status) === 0) || null,
-    [sortedFilteredBookings],
+    () => sectionListData.find(section => section.waiting > 0)?.data[0] || null,
+    [sectionListData],
   );
   const bookingLeadPhones = useMemo(
     () => buildBookingLeadPhoneIndex(driverTourPack, tourId),

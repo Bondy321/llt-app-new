@@ -52,7 +52,7 @@ test('manifest bulk no-show is confirmed and the booking modal can scroll above 
   assert.match(source, /KeyboardAvoidingView/);
   assert.match(source, /<ScrollView[\s\S]*keyboardShouldPersistTaps="handled"/);
   assert.match(source, /accessibilityLabel=\{`Mark all passengers here for booking/);
-  assert.match(source, /accessibilityLabel="Search passengers or bookings"/);
+  assert.match(source, /accessibilityLabel="Search passengers, bookings or pickup points"/);
   assert.match(source, /accessibilityLabel=\{`Show \$\{item\.label\.toLowerCase\(\)\} bookings`\}/);
 });
 

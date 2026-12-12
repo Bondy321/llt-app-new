@@ -9,6 +9,7 @@ import {
   SHADOWS,
   FONT_WEIGHT,
 } from '../theme';
+import { buildItineraryItems } from '../utils/itineraryPresentation';
 import { getTourDayContext } from '../services/itineraryDateParser';
 import { getTripPartPresentation } from './tour-home/TripDataStatus';
 
@@ -23,34 +24,6 @@ const COLORS = {
   text: THEME.textPrimary,
   success: THEME.success,
   successLight: THEME.successLight,
-};
-
-const splitAgendaLines = (content) => {
-  if (!content) return [];
-  return content
-    .split(/(?:\n|•|-)/g)
-    .map((item) => item.trim())
-    .filter(Boolean);
-};
-
-const getAgendaIcon = (line) => {
-  const normalized = line.toLowerCase();
-  if (normalized.includes('pickup') || normalized.includes('depart')) return 'bus-clock';
-  if (normalized.includes('breakfast') || normalized.includes('lunch') || normalized.includes('dinner')) return 'silverware-fork-knife';
-  if (normalized.includes('photo') || normalized.includes('viewpoint')) return 'camera-outline';
-  if (normalized.includes('walk') || normalized.includes('hike') || normalized.includes('trail')) return 'shoe-print';
-  if (normalized.includes('castle') || normalized.includes('museum') || normalized.includes('visit')) return 'map-marker-path';
-  return 'circle-medium';
-};
-
-const buildAgendaHighlights = (content) => {
-  const lines = splitAgendaLines(content);
-
-  return lines.slice(0, 4).map((line, index) => ({
-    id: `${line}-${index}`,
-    text: line,
-    icon: getAgendaIcon(line),
-  }));
 };
 
 export default function TodaysAgendaCard({ tourData, itineraryPart, nowMs, onNudge }) {
@@ -78,49 +51,18 @@ export default function TodaysAgendaCard({ tourData, itineraryPart, nowMs, onNud
     return null;
   }
 
-  if (dayContext.status === 'FUTURE') {
-    const daysToGo = dayContext.daysToGo;
-    const countdownTitle = daysToGo <= 1 ? 'You depart tomorrow' : 'Your journey is almost here';
-
-    return (
-      <View style={styles.container}>
-        <LinearGradient colors={[COLORS.primary, COLORS.primaryDark]} style={styles.futureCard}>
-          <View style={styles.futureHeaderRow}>
-            <View style={styles.futureIconWrap}>
-              <MaterialCommunityIcons name="bus-clock" size={24} color={COLORS.white} />
-            </View>
-            <View style={styles.futureTextWrap}>
-              <Text style={styles.futureTitle}>{countdownTitle}</Text>
-              <Text style={styles.futureSubtitle}>We’ll keep this card updated as departure gets closer.</Text>
-            </View>
-          </View>
-
-          <View style={styles.futureCounterPill}>
-            <Text style={styles.futureCounterNumber}>{daysToGo}</Text>
-            <Text style={styles.futureCounterLabel}>{daysToGo === 1 ? 'day to departure' : 'days to departure'}</Text>
-          </View>
-
-          {itineraryPart ? (
-            <View style={styles.futureChecklistRow}>
-              <View style={styles.futureChecklistPill}>
-                <MaterialCommunityIcons name={itineraryStatus.icon} size={14} color={COLORS.white} />
-                <Text style={styles.futureChecklistText}>{itineraryStatus.text}</Text>
-              </View>
-            </View>
-          ) : null}
-        </LinearGradient>
-      </View>
-    );
-  }
-
-  const { dayNumber, data } = dayContext;
-  const dayContent = data?.content?.trim() || 'No detailed plan has been published for today yet.';
-  const highlights = buildAgendaHighlights(data?.content);
+  const upcoming = dayContext.status === 'FUTURE';
+  const dayNumber = upcoming ? 1 : dayContext.dayNumber;
+  const day = upcoming ? tourData.itinerary.days[0] : dayContext.data;
+  const highlights = buildItineraryItems(day?.content).slice(0, 4);
+  const heading = upcoming
+    ? (dayContext.daysToGo === 1 ? 'You depart tomorrow' : `You depart in ${dayContext.daysToGo} days`)
+    : 'Today’s agenda';
 
   return (
     <View style={styles.container}>
       <View style={styles.titleRow}>
-        <Text style={styles.sectionTitle}>Today’s agenda</Text>
+        <Text style={styles.sectionTitle}>{heading}</Text>
         {itineraryPart ? (
           <View style={styles.livePill}>
             <MaterialCommunityIcons name={itineraryStatus.icon} size={12} color={itineraryStatus.tone} />
@@ -162,7 +104,7 @@ export default function TodaysAgendaCard({ tourData, itineraryPart, nowMs, onNud
                   <View style={styles.highlightLeading}>
                     <View style={styles.highlightIconWrap}>
                       <MaterialCommunityIcons
-                        name={highlight.icon}
+                        name={highlight.iconKey}
                         size={14}
                         color={COLORS.primary}
                       />
@@ -181,7 +123,7 @@ export default function TodaysAgendaCard({ tourData, itineraryPart, nowMs, onNud
 
           {!highlights.length ? (
             <Text style={styles.dayContent} numberOfLines={6}>
-              {dayContent}
+              {upcoming ? 'No detailed plan has been published for your first day yet.' : 'No detailed plan has been published for today yet.'}
             </Text>
           ) : null}
         </LinearGradient>
@@ -320,79 +262,5 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     fontSize: 14,
     lineHeight: 21,
-  },
-  futureCard: {
-    borderRadius: RADIUS.xl,
-    padding: SPACING.xl,
-    ...SHADOWS.lg,
-  },
-  futureHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: SPACING.md,
-  },
-  futureIconWrap: {
-    width: 42,
-    height: 42,
-    borderRadius: RADIUS.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.18)',
-  },
-  futureTextWrap: {
-    flex: 1,
-  },
-  futureTitle: {
-    color: COLORS.white,
-    fontSize: 20,
-    fontWeight: FONT_WEIGHT.bold,
-  },
-  futureSubtitle: {
-    marginTop: SPACING.xs,
-    color: COLORS.primaryMuted,
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  futureCounterPill: {
-    marginTop: SPACING.lg,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.34)',
-    backgroundColor: 'rgba(255, 255, 255, 0.16)',
-    borderRadius: RADIUS.lg,
-    paddingVertical: SPACING.md,
-    alignItems: 'center',
-  },
-  futureCounterNumber: {
-    color: COLORS.white,
-    fontSize: 34,
-    fontWeight: FONT_WEIGHT.extrabold,
-  },
-  futureCounterLabel: {
-    marginTop: 2,
-    color: COLORS.white,
-    fontSize: 13,
-    fontWeight: FONT_WEIGHT.medium,
-  },
-  futureChecklistRow: {
-    marginTop: SPACING.md,
-    flexDirection: 'row',
-    gap: SPACING.sm,
-    flexWrap: 'wrap',
-  },
-  futureChecklistPill: {
-    flexDirection: 'row',
-    gap: SPACING.xs,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.34)',
-    borderRadius: RADIUS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-  },
-  futureChecklistText: {
-    color: COLORS.white,
-    fontSize: 11,
-    fontWeight: FONT_WEIGHT.semibold,
   },
 });

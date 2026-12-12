@@ -81,6 +81,7 @@ export default function ToursManagerView(props) {
     packStatusSnapshot,
     paginatedTours,
     searchTerm,
+    searchInputKey,
     selectedTour,
     selectedTourId,
     setCurrentPage,
@@ -280,7 +281,7 @@ export default function ToursManagerView(props) {
       <Card shadow="sm" padding="md" radius="md" withBorder mb="lg">
         <Group justify="space-between" wrap="wrap" gap="md">
           <Group gap="md" wrap="wrap">
-            <TextInput placeholder="Search tours, codes, drivers..." leftSection={<IconSearch size={16} />} value={searchTerm} onChange={e => handleSearchTermChange(e.target.value)} style={{
+            <TextInput placeholder="Search tours, codes, drivers..." leftSection={<IconSearch size={16} />} key={searchInputKey} defaultValue={searchTerm} onChange={e => handleSearchTermChange(e.target.value)} style={{
             width: 280
           }} />
             <Select placeholder="Filter by status" leftSection={<IconFilter size={16} />} data={[{
