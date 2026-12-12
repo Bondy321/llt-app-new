@@ -1,6 +1,6 @@
 {
   "name": "lochlomondtravel",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "main": "index.js",
   "scripts": {
     "postinstall": "node scripts/security/dependencyPatches.js",
@@ -133,7 +133,7 @@
   },
   "overrides": {
     "get-uri": {
-      "basic-ftp": "6.2.2"
+      "basic-ftp": "6.2.6"
     },
     "brace-expansion@^5.0.0": "5.0.12",
     "@firebase/firestore": {
@@ -155,7 +155,10 @@
     "body-parser@>=1.0.0 <2.0.0": "1.20.9",
     "body-parser@>=2.0.0 <3.0.0": "2.4.0",
     "undici@>=6.0.0 <6.29.1": "6.29.1",
-    "undici@>=8.0.0 <8.12.2": "8.12.2"
+    "undici@>=8.0.0 <8.12.2": "8.12.2",
+    "firebase-tools": {
+      "tar": "8.1.7"
+    }
   },
   "private": true
 }

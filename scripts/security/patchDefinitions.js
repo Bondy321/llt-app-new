@@ -68,12 +68,6 @@ const definitions = {
       'lib/stringify.js': source => replace(source, 'module.exports = (ast, options = {}) => {', "module.exports = (ast, options = {}) => {\n  const literal = require('./depth').inspect(ast);\n  if (literal !== null) return literal;")
     }
   },
-  'node-forge@1.4.0': {
-    added: {},
-    transforms: {
-      'lib/rsa.js': source => replace(source, 'obj.value.length !== 2) {', "obj.value.length !== 2 ||\n            obj.value[0].value.length !==\n              (('parameters' in capture) ? 2 : 1)) {")
-    }
-  },
   'sprintf-js@1.0.3': {
     added: {},
     transforms: {

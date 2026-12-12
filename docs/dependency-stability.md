@@ -2,7 +2,25 @@
 
 Prepared 8 October 2026 for launch preparation. The scope is dependency compatibility, security and reliable verification. Crash investigation is deferred; its separate diagnostics/rules changes are preserved in a local Git stash.
 
-## Compatible updates
+## 12 December 2026 update
+
+The 1.1.1 mobile candidate carries the December dependency update. The release
+compatibility check includes root overrides in the runtime identity. Build
+matching binaries before device acceptance or delivery.
+
+The root, Functions and admin lockfiles now use websocket-driver 0.8.3.
+The Firebase CLI archive override selects tar 8.1.7, and node-gyp 13.2.0
+supports its extraction API. The archive regression covers creating an archive
+with Firebase tooling, serving it locally and installing its headers with
+node-gyp. Expo signing uses upstream Forge 1.4.4. The admin router is 7.18.7.
+
+Three direct moderate findings remain in the root tree. Expo and React Native
+tooling still require older glob and minimatch majors. The Firebase CLI uses
+Google Cloud Pub/Sub 5, which requires OpenTelemetry Core 1.x. Their compatible
+version ranges exclude releases that resolve all three. The release audit
+continues to report the affected packages and their dependants.
+
+## October baseline
 
 - Mobile retains Expo SDK 55, React Native 0.83.10 and React 19.2.0. Expo is 55.0.31, its development client is aligned to 55.0.40, and Firebase resolves to 12.19.0. Runtime/app version 1.0.6 identifies the changed native dependency graph.
 - Functions retain Node 22 and their Firebase SDK majors. Sharp 0.35.5, gRPC 1.14.5, Busboy 3.2.2, proxy-addr 2.0.8 and qs 6.16.0 remove published findings. The unused `firebase-functions-test` dependency and its obsolete transitive tree are removed.
@@ -11,12 +29,17 @@ Prepared 8 October 2026 for launch preparation. The scope is dependency compatib
 
 ## Unreleased upstream fixes
 
-Three installed packages have no published patched release: braces 3.0.3, node-forge 1.4.0 and sprintf-js 1.0.3. Reviewed first-party backports address the demonstrated defects and preserve ordinary behaviour. Installation checks exact source/integrity hashes; the audit gate runs real installed-code regression proofs. Unknown code or advisories fail rather than receiving a blanket exception. Details and primary sources are in [the patch notes](dependency-security-patches.md).
+The October review introduced bounded behavior for braces 3.0.3 and sprintf-js
+1.0.3. Both advisory records were subsequently withdrawn. The bounds and their
+attestation checks remain in the toolchain. The December update replaces the
+local node-forge backport with the published 1.4.4 release. [Patch notes](dependency-security-patches.md)
 
-Raw npm retains the upstream advisory labels. Production audit findings are verified remediated; Functions and admin raw audits are zero. One moderate advisory remains in the root Firebase CLI's development-only OpenTelemetry chain, represented by three propagated package records. It remains visible under the existing high/critical release threshold; forcing the CLI onto an incompatible SDK major is not part of this baseline.
+Run the security audit for the current root, Functions and admin findings.
+It reports unresolved lower-severity advisories and blocks unresolved high or
+critical findings.
 
 ## Verification and workflow
 
 Use a clean `npm ci`, then the security audit, Expo compatibility, architecture/lint/type checks, complete tests, admin build and affected Firebase integration checks. Run verification sequentially on the local computer. Node tests use at most two file workers; admin Vitest uses one thread worker. Assertions and timeouts stay intact.
 
-Commit verified work and merge to main through GitHub's required checks. App version 1.0.6 requires a new matching mobile binary when we build the pilot release; committing code does not deploy backend packages or publish an app.
+Commit verified work and merge to main through GitHub's required checks. Mobile binaries and backend deployment have separate release workflows.
