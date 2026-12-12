@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   Platform,
   Animated,
@@ -9,16 +9,20 @@ import * as Location from 'expo-location';
 import * as Haptics from '../../services/hapticsService';
 import logger from '../../services/loggerService';
 import { getDriverLocationRef, getRealtimeConnectionRef } from '../../services/mapRealtimeService';
-import { getDriverLocationPresentation, getDriverLocationSnapshotKey } from '../../utils/driverLocation';
+import { getDriverLocationPresentation, getDriverLocationSnapshotKey, resolveDriverLocationMode } from '../../utils/driverLocation';
 const { buildDirectionsUrls } = require('../../utils/directions');
 const { resolvePrimaryPickup } = require('../../utils/pickupPresentation');
 const DRIVER_LOCATION_INITIAL_TIMEOUT_MS = 10000;
 
 import MapScreenView from './MapScreenView';
 import { getFreshnessConfig, calculateDistanceKm, formatRelativeTime, normalizeMapCoords, summarizeCoords } from './mapPresentationModel';
-export default function MapScreenController({ onBack, tourId, tourData, bookingData }) {
+export default function MapScreenController(props) {
+  return <TourMap key={props.tourId} {...props} />;
+}
+
+function TourMap({ onBack, tourId, tourData, bookingData, isConnected = true }) {
   const MIN_REFRESH_SPINNER_MS = 120;
-  const [driverLocation, setDriverLocation] = useState(null);
+  const [lastSnapshot, setDriverLocation] = useState(null);
   const [userLocation, setUserLocation] = useState(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState(null);
@@ -27,7 +31,7 @@ export default function MapScreenController({ onBack, tourId, tourData, bookingD
   const [mapType, setMapType] = useState('standard');
   const primaryPickup = useMemo(() => resolvePrimaryPickup(bookingData), [bookingData]);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [connectionStatus, setConnectionStatus] = useState('connecting');
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [subscriptionRetryKey, setSubscriptionRetryKey] = useState(0);
 
   const mapRef = useRef(null);
@@ -37,9 +41,14 @@ export default function MapScreenController({ onBack, tourId, tourData, bookingD
   const markerScaleAnim = useRef(new Animated.Value(0)).current;
   const refreshRotation = useRef(new Animated.Value(0)).current;
   const isMountedRef = useRef(true);
-  const realtimeConnectedRef = useRef(false);
-  const hasDriverSnapshotRef = useRef(false);
-  const lastDriverSnapshotKeyRef = useRef('');
+  const online = isConnected && realtimeConnected;
+  const driverLocation = online || resolveDriverLocationMode(lastSnapshot) === 'pickup'
+    ? lastSnapshot : null;
+  const currentLocation = useRef(null);
+  useLayoutEffect(() => {
+    currentLocation.current = driverLocation;
+    return () => { currentLocation.current = null; };
+  }, [driverLocation]);
   const driverLocationPresentation = useMemo(
     () => getDriverLocationPresentation(driverLocation, freshnessNow),
     [driverLocation, freshnessNow]
@@ -63,19 +72,17 @@ export default function MapScreenController({ onBack, tourId, tourData, bookingD
   }, []);
 
   const loadUserLocation = useCallback(async ({ requestPermission = false } = {}) => {
-    const permission = requestPermission
-      ? await Location.requestForegroundPermissionsAsync()
-      : await Location.getForegroundPermissionsAsync();
-
-    if (permission?.status !== 'granted') {
-      if (isMountedRef.current) {
-        setUserLocation(null);
-        setUserLocationNotice('Your location is off. The driver\'s shared point is still available.');
-      }
-      return { success: false, reason: 'permission-denied' };
-    }
-
     try {
+      const permission = requestPermission
+        ? await Location.requestForegroundPermissionsAsync()
+        : await Location.getForegroundPermissionsAsync();
+      if (permission?.status !== 'granted') {
+        if (isMountedRef.current) {
+          setUserLocation(null);
+          setUserLocationNotice('Your location is off. The driver\'s shared point is still available.');
+        }
+        return { success: false, reason: 'permission-denied' };
+      }
       const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
       if (isMountedRef.current) {
         setUserLocation(location.coords);
@@ -84,6 +91,7 @@ export default function MapScreenController({ onBack, tourId, tourData, bookingD
       return { success: true, location };
     } catch (error) {
       if (isMountedRef.current) {
+        setUserLocation(null);
         setUserLocationNotice('Your position could not be refreshed. The driver\'s shared point is still available.');
       }
       logger.warn('MapScreen', 'Optional user location lookup failed', {
@@ -186,31 +194,31 @@ export default function MapScreenController({ onBack, tourId, tourData, bookingD
       return;
     }
 
-    setConnectionStatus(realtimeConnectedRef.current ? 'connecting' : 'offline');
+    let active = true;
+    let lastSnapshotKey = null;
+    setLoading(true);
     setErrorMsg(null);
-    hasDriverSnapshotRef.current = false;
-    lastDriverSnapshotKeyRef.current = '';
     const locationRef = getDriverLocationRef(tourId);
     const initialSnapshotTimeout = setTimeout(() => {
-      if (!isMountedRef.current || hasDriverSnapshotRef.current) return;
-      setConnectionStatus('error');
+      if (!active || lastSnapshotKey !== null) return;
       setErrorMsg('The bus location is taking longer than expected. Retry now or use your booked pickup directions.');
       setLoading(false);
       logger.warn('MapScreen', 'Driver location initial snapshot timed out', { tourId });
     }, DRIVER_LOCATION_INITIAL_TIMEOUT_MS);
     logger.info('MapScreen', 'Driver location subscription started', { tourId });
 
-    const unsubscribe = locationRef.on('value', (snapshot) => {
+    const onValue = (snapshot) => {
+      if (!active) return;
       clearTimeout(initialSnapshotTimeout);
+      setErrorMsg(null);
+      setFreshnessNow(Date.now());
       if (snapshot.exists()) {
         const data = snapshot.val();
         const snapshotKey = getDriverLocationSnapshotKey(data);
-        const isMeaningfulUpdate = hasDriverSnapshotRef.current
+        const isMeaningfulUpdate = lastSnapshotKey !== null
           && snapshotKey
-          && snapshotKey !== lastDriverSnapshotKeyRef.current;
+          && snapshotKey !== lastSnapshotKey;
         setDriverLocation(data);
-        setErrorMsg(null);
-        setConnectionStatus(realtimeConnectedRef.current ? 'connected' : 'offline');
         logger.info('MapScreen', 'Driver location snapshot received', {
           tourId,
           coords: summarizeCoords(data),
@@ -223,32 +231,33 @@ export default function MapScreenController({ onBack, tourId, tourData, bookingD
         if (isMeaningfulUpdate && Platform.OS === 'ios') {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         }
-        hasDriverSnapshotRef.current = true;
-        lastDriverSnapshotKeyRef.current = snapshotKey;
+        lastSnapshotKey = snapshotKey;
       } else {
         setDriverLocation(null);
-        setConnectionStatus(realtimeConnectedRef.current ? 'waiting' : 'offline');
-        hasDriverSnapshotRef.current = true;
-        lastDriverSnapshotKeyRef.current = '';
+        lastSnapshotKey = '';
         logger.info('MapScreen', 'Driver location snapshot empty', { tourId });
       }
       setLoading(false);
-    }, (error) => {
+    };
+    locationRef.on('value', onValue, (error) => {
+      if (!active) return;
+      active = false;
       clearTimeout(initialSnapshotTimeout);
       logger.error('MapScreen', 'Driver location subscription failed', {
         tourId,
         error: error?.message || String(error),
         code: error?.code || null,
       });
-      setConnectionStatus('error');
+      setDriverLocation(null);
       setErrorMsg('The driver location service is unavailable right now. Please try again shortly.');
       setLoading(false);
     });
 
     return () => {
+      active = false;
       clearTimeout(initialSnapshotTimeout);
       logger.debug('MapScreen', 'Driver location subscription stopped', { tourId });
-      locationRef.off('value', unsubscribe);
+      locationRef.off('value', onValue);
     };
   }, [subscriptionRetryKey, tourId]);
 
@@ -406,7 +415,7 @@ export default function MapScreenController({ onBack, tourId, tourData, bookingD
     });
   }, [tourId]);
 
-  const openDirections = useCallback(async (destination, source) => {
+  const openDirections = useCallback(async (destination, source, expectedLocation) => {
     const urls = buildDirectionsUrls(destination, Platform.OS);
     if (!urls) return false;
     let targetUrl = urls.webUrl;
@@ -421,6 +430,9 @@ export default function MapScreenController({ onBack, tourId, tourData, bookingD
         error: error?.message || String(error),
       });
     }
+    if (!isMountedRef.current) return false;
+    if (expectedLocation && (currentLocation.current !== expectedLocation
+      || !getDriverLocationPresentation(expectedLocation).actionable)) return false;
     try {
       await Linking.openURL(targetUrl);
       return true;
@@ -437,22 +449,20 @@ export default function MapScreenController({ onBack, tourId, tourData, bookingD
     }
   }, [tourId]);
 
-  const hasDriverLocationSnapshot = Boolean(driverLocation);
-  const hasConnectionError = Boolean(errorMsg);
   useEffect(() => {
     const connectedRef = getRealtimeConnectionRef();
     const onConnection = (snapshot) => {
       const connected = snapshot.val() === true;
-      realtimeConnectedRef.current = connected;
+      setRealtimeConnected(connected);
       if (!connected) {
-        setConnectionStatus('offline');
-      } else if (!errorMsg) {
-        setConnectionStatus(driverLocation ? 'connected' : 'waiting');
+        setDriverLocation(previous => resolveDriverLocationMode(previous) === 'live' ? null : previous);
       }
     };
     connectedRef.on('value', onConnection);
     return () => connectedRef.off('value', onConnection);
-  }, [driverLocation, errorMsg, hasConnectionError, hasDriverLocationSnapshot]);
+  }, []);
+  const connectionStatus = errorMsg ? 'error' : !online ? 'offline'
+    : loading ? 'connecting' : driverHasLocation ? 'connected' : 'waiting';
 
   const handleGetDirections = useCallback(async () => {
     logger.info('MapScreen', 'Directions requested', {
@@ -470,7 +480,7 @@ export default function MapScreenController({ onBack, tourId, tourData, bookingD
     }
 
     const { latitude, longitude } = driverLocationPoint;
-    await openDirections(`${latitude},${longitude}`, 'driver_location');
+    await openDirections(`${latitude},${longitude}`, 'driver_location', driverLocation);
   }, [driverLocation, driverLocationPoint, locationFreshness, openDirections, tourId]);
 
   const handlePickupDirections = useCallback(async () => {

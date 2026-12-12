@@ -21,7 +21,12 @@ const {
   createItineraryContentSignature,
   normalizeItineraryDocument,
 } = require('../../services/itineraryService');
-export default function ItineraryController({ onBack, tourId, tourName, startDate, isDriver, offlineCacheOwnerId, passengerTrip = null }) {
+export default function ItineraryController(props) {
+  const key = JSON.stringify([props.tourId, props.offlineCacheOwnerId, Boolean(props.isDriver)]);
+  return <TourItinerary key={key} {...props} />;
+}
+
+function TourItinerary({ onBack, tourId, tourName, startDate, isDriver, offlineCacheOwnerId, passengerTrip = null }) {
   const usesPassengerTrip = Boolean(passengerTrip) && !isDriver;
   const sharedItineraryPart = usesPassengerTrip ? passengerTrip.parts?.itinerary : null;
   const initialSharedItinerary = usesPassengerTrip ? normalizeItineraryDocument(sharedItineraryPart?.data) || null : null;
@@ -55,7 +60,7 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
 
   const scrollViewRef = useRef(null);
   const searchAnimation = useRef(new Animated.Value(0)).current;
-  const realtimeListener = useRef(null);
+  const editingRef = useRef(false);
   const cacheItineraryRef = useRef(null);
   const loadItineraryRef = useRef(null);
   const retryTimeoutRef = useRef(null);
@@ -76,6 +81,15 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
       retryTimeoutRef.current = null;
     }
   }, []);
+
+  const retireLoad = useCallback(() => {
+    clearRetryTimeout();
+    loadRequestIdRef.current += 1;
+    setLoading(false);
+    setRefreshing(false);
+    setCheckingForUpdates(false);
+    setRetryCount(0);
+  }, [clearRetryTimeout]);
 
   useEffect(() => {
     if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
@@ -139,16 +153,17 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
   // Editing deliberately pauses live replacement so a remote snapshot cannot erase a draft.
   useEffect(() => {
     if (usesPassengerTrip || !tourId || isEditing) return undefined;
+    let active = true;
     logger.info('ItineraryScreen', 'Realtime itinerary listener starting', { tourId, isDriver: Boolean(isDriver) });
 
     const onUpdate = (snapshot) => {
-      if (!canUpdateForTour(tourId)) return;
+      if (!active || editingRef.current || !canUpdateForTour(tourId)) return;
+      retireLoad();
       const data = normalizeItineraryDocument(snapshot.val());
       setItinerary(data || null);
       setEditedItinerary(data ? JSON.parse(JSON.stringify(data)) : null);
       setCachedItinerary(data || null);
       setDataSource(ITINERARY_DATA_SOURCE.LIVE);
-      setCheckingForUpdates(false);
       setErrorMessage('');
       editBaseSignatureRef.current = createItineraryContentSignature(data || null);
       cacheItineraryRef.current?.(data || null);
@@ -160,6 +175,7 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
     };
 
     const onListenerError = (error) => {
+      if (!active || editingRef.current) return;
       logger.warn('ItineraryScreen', 'Realtime itinerary listener failed', {
         tourId,
         isDriver: Boolean(isDriver),
@@ -172,13 +188,12 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
     };
 
     const unsubscribe = subscribeToItinerary({ onError: onListenerError, onValue: onUpdate, tourId });
-    realtimeListener.current = { listener: onUpdate, unsubscribe };
     return () => {
+      active = false;
       logger.debug('ItineraryScreen', 'Realtime itinerary listener stopping', { tourId });
       unsubscribe();
-      if (realtimeListener.current?.listener === onUpdate) realtimeListener.current = null;
     };
-  }, [tourId, isDriver, isEditing, canUpdateForTour, usesPassengerTrip]);
+  }, [tourId, isDriver, isEditing, canUpdateForTour, usesPassengerTrip, retireLoad]);
 
   // --- OFFLINE CACHING ---
   const cacheItinerary = async (data, syncedAt = new Date().toISOString()) => {
@@ -223,7 +238,7 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
     }
   };
 
-  const loadCachedItinerary = async () => {
+  const loadCachedItinerary = async (isCurrentRequest) => {
     const targetTourId = tourId;
     try {
       const cached = await offlineSyncService.getTourPack(
@@ -243,7 +258,7 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
           itineraryLastSyncedAt = meta?.success
             ? (meta.data?.itineraryLastSyncedAt || meta.data?.lastSyncedAt || cached.data?.fetchedAt || null)
             : (cached.data?.fetchedAt || null);
-          if (itineraryLastSyncedAt && canUpdateForTour(targetTourId)) {
+          if (isCurrentRequest() && itineraryLastSyncedAt && canUpdateForTour(targetTourId)) {
             setLastSyncedAt(itineraryLastSyncedAt);
           }
         } catch (metaError) {
@@ -253,6 +268,7 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
             error: metaError?.message || String(metaError)
           });
         }
+        if (!isCurrentRequest()) return { data: null, syncedAt: null };
         if (canUpdateForTour(targetTourId)) {
           setCachedItinerary(data);
         }
@@ -278,12 +294,7 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
     return `${day}th`;
   };
 
-  const getParsedStartDate = useMemo(
-    () => (rawDate) => parseSupportedStartDate(rawDate),
-    []
-  );
-
-  const parsedTourStartDate = useMemo(() => getParsedStartDate(startDate), [getParsedStartDate, startDate]);
+  const parsedTourStartDate = useMemo(() => parseSupportedStartDate(startDate), [startDate]);
   const hasUnsupportedStartDate = Boolean(startDate) && !parsedTourStartDate;
 
   const getDayDate = useCallback((dayNumber) => {
@@ -382,7 +393,7 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
       else setRefreshing(true);
 
       // Try to load from cache first
-      const cachedResult = await loadCachedItinerary();
+      const cachedResult = await loadCachedItinerary(isCurrentRequest);
       const cachedSnapshot = cachedResult?.data || null;
       if (!isCurrentRequest()) return;
       if (cachedSnapshot && showSkeleton) {
@@ -411,12 +422,9 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
         dayCount: Array.isArray(tourItinerary?.days) ? tourItinerary.days.length : null,
       });
 
-      if (tourItinerary) {
-        await cacheItinerary(tourItinerary);
-      } else {
-        await cacheItinerary(null);
-      }
+      await cacheItinerary(tourItinerary || null);
 
+      if (!isCurrentRequest()) return;
       setRetryCount(0);
       setErrorMessage('');
     } catch (error) {
@@ -428,7 +436,7 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
       });
       if (!isCurrentRequest()) return;
 
-      const fallbackResult = await loadCachedItinerary();
+      const fallbackResult = await loadCachedItinerary(isCurrentRequest);
       const fallbackSnapshot = fallbackResult?.data || null;
       if (!isCurrentRequest()) return;
 
@@ -526,7 +534,12 @@ export default function ItineraryController({ onBack, tourId, tourName, startDat
     handleUseLatestItinerary,
   } = createItineraryEditActions({
     cacheItinerary, editBaseSignatureRef, editConflict, editedItinerary, itinerary, parsedTourStartDate,
-    setDataSource, setEditConflict, setEditedItinerary, setIsEditing, setItinerary, setOperationMessage,
+    setDataSource, setEditConflict, setEditedItinerary, setItinerary, setOperationMessage,
+    setIsEditing: (editing) => {
+      editingRef.current = editing;
+      if (editing) retireLoad();
+      setIsEditing(editing);
+    },
     setSaving, startDate, tourId, tourName,
   });
 

@@ -50,6 +50,8 @@ const baseItinerary = {
 
 let cachedItinerary = baseItinerary;
 let networkMode = 'success';
+let networkRequest;
+let activeListener;
 let saveResult = { success: true, itinerary: baseItinerary };
 
 const originalLoad = Module._load;
@@ -88,6 +90,7 @@ Module._load = function mockLoader(request, parent, isMain) {
   if (request.endsWith('/services/bookingServiceRealtime') || request === '../services/bookingServiceRealtime') {
     return {
       getTourItinerary: async () => {
+        if (networkRequest) return networkRequest;
         if (networkMode === 'failure') throw new Error('network unavailable');
         return baseItinerary;
       },
@@ -130,7 +133,10 @@ Module._load = function mockLoader(request, parent, isMain) {
     return {
       auth: { currentUser: { uid: 'driver-one' } },
       realtimeDb: {
-        ref: () => ({ on: () => {}, off: () => {} }),
+        ref: () => ({
+          on: (_event, update) => { activeListener = update; },
+          off: (_event, update) => { if (activeListener === update) activeListener = null; },
+        }),
       },
     };
   }
@@ -166,6 +172,54 @@ test('a network failure keeps the saved itinerary visible and offers an explicit
   assert.ok(renderer.root.findAll((node) => node.props.accessibilityLabel === 'Retry itinerary refresh').length > 0);
 
   await act(async () => renderer.unmount());
+});
+
+test('cache-first edits survive delayed loads and retired listeners, then reset on reassignment', async () => {
+  const ItineraryScreen = require('../screens/ItineraryScreen').default;
+  const { promise, resolve } = Promise.withResolvers();
+  networkRequest = promise;
+  cachedItinerary = baseItinerary;
+  const renderer = await renderScreen({ isDriver: true });
+  try {
+    const previousListener = activeListener;
+    await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Edit itinerary' }).props.onPress());
+    const editor = () => renderer.root.findByProps({ accessibilityLabel: 'Day 1 content' });
+    await act(async () => editor().props.onChangeText('Driver draft'));
+    assert.equal(activeListener, null);
+    await act(async () => {
+      resolve(baseItinerary);
+      previousListener({ val: () => baseItinerary });
+    });
+    assert.equal(editor().props.value, 'Driver draft');
+    cachedItinerary = null;
+    networkRequest = Promise.resolve(null);
+    await act(async () => renderer.update(React.createElement(ItineraryScreen, {
+      isDriver: true, tourId: 'TOUR_2', offlineCacheOwnerId: 'D-ONE', tourName: 'Another tour',
+    })));
+    assert.equal(renderer.root.findAllByProps({ accessibilityLabel: 'Save itinerary' }).length, 0);
+    assert.ok(!allText(renderer.root).includes('09:00 Depart for Luss'));
+  } finally {
+    networkRequest = null;
+    await act(async () => renderer.unmount());
+  }
+});
+
+test('a live itinerary update wins over a delayed initial read', async () => {
+  const { promise, resolve } = Promise.withResolvers();
+  networkRequest = promise;
+  cachedItinerary = null;
+  const renderer = await renderScreen({ isDriver: true });
+  try {
+    const latest = { ...baseItinerary, days: [{ day: 1, content: 'New departure time' }] };
+    await act(async () => activeListener({ val: () => latest }));
+    assert.ok(allText(renderer.root).includes('New departure time'));
+    await act(async () => resolve(baseItinerary));
+    assert.ok(allText(renderer.root).includes('New departure time'));
+    assert.ok(!allText(renderer.root).includes('09:00 Depart for Luss'));
+  } finally {
+    networkRequest = null;
+    await act(async () => renderer.unmount());
+  }
 });
 
 test('a conflicting save keeps the draft intact until the driver explicitly chooses a version', async () => {
