@@ -83,3 +83,50 @@ test('getOldestMessageCursor uses the oldest message after sorting ascending', (
     beforeMessageId: 'older',
   });
 });
+
+test('clusters restart at midnight, unread separators, deleted rows and broadcasts', () => {
+  const t = new Date(2026, 6, 10, 23, 59).getTime();
+  const messages = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map((id, index) => ({
+    id, senderId: 'other', timestamp: t + index * 60_000,
+  }));
+  messages[5].deleted = true;
+  messages[7].messageType = 'ADMIN_BROADCAST';
+  const rows = buildChatTimelineItems(messages, { lastSeenTimestamp: t + 60_000 });
+  const position = rows.filter(row => row.data).map(row => row.presentation.clusterPosition);
+  assert.deepEqual(position, ['single', 'single', 'first', 'middle', 'last', 'single', 'single', 'single', 'single']);
+  assert.deepEqual(rows.filter(row => row.presentation?.showSender).map(row => row.data.id), ['a', 'b', 'c', 'g', 'h', 'i']);
+  assert.equal(rows.filter(row => row.type === 'date').length, 2);
+});
+
+test('a deleted message can neither start an unread section nor bring its old content back', () => {
+  const stale = { id: 'original', senderId: 'driver', timestamp: 5000, status: 'sent', text: 'Old pickup' };
+  const tombstone = { id: 'original', senderId: 'driver', timestamp: 5000, deleted: true };
+  const refreshed = mergeMessagesById([stale], [tombstone]);
+  assert.deepEqual(refreshed, [tombstone]);
+  assert.deepEqual(mergeMessagesById(refreshed, [stale]), [tombstone]);
+  assert.ok(!buildChatTimelineItems(refreshed, { lastSeenTimestamp: 2000 }).some(row => row.type === 'unread-separator'));
+});
+
+test('a stale queue refresh cannot downgrade acknowledged delivery', () => {
+  const sent = { id: 'a', status: 'sent', timestamp: 4000 };
+  for (const status of ['sending', 'queued', 'failed']) {
+    assert.deepEqual(mergeMessagesById([sent], [{ ...sent, status, timestamp: 2000 }]), [sent]);
+  }
+});
+
+test('media refresh keeps the same photo stable while loading, never after denial or replacement', () => {
+  const base = { id: 'a', type: 'image', photoId: 'p', timestamp: 5000, mediaState: 'loading' };
+  const ready = { ...base, imageUrl: 'full', thumbnailUrl: 'small', mediaState: 'ready' };
+  assert.deepEqual(mergeMessagesById([ready], [base]), [ready]);
+  for (const next of [{ ...base, mediaState: 'retryable' }, { ...base, photoId: 'different' }]) {
+    assert.deepEqual(mergeMessagesById([ready], [next]), [next]);
+  }
+});
+
+test('tied timestamps use ordinal keys and a pending send never becomes the oldest history cursor', () => {
+  const messages = [{ id: 'z', timestamp: 5000 }, { id: 'a', timestamp: 5000 }, { id: 'B', timestamp: 5000 }];
+  const queued = { id: 'queued', status: 'queued', timestamp: 1000 };
+  assert.deepEqual(mergeMessagesById(messages, []).map(row => row.id), ['B', 'a', 'z']);
+  assert.deepEqual(getOldestMessageCursor([queued, ...messages]), { beforeTimestamp: 5000, beforeMessageId: 'B' });
+  assert.equal(getOldestMessageCursor([queued]), null);
+});

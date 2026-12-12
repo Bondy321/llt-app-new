@@ -1,6 +1,6 @@
 // screens/ChatScreen.js - Premium Chat Experience
 import { useCallback, useMemo } from 'react';
-import { createPersistenceProvider } from '../../services/persistenceProvider';
+import { createChatStorage } from '../../services/chat/chatLocalStorage';
 import logger, { maskIdentifier } from '../../services/loggerService';
 import { recordBreadcrumb } from '../../services/crashDiagnosticsService';
 import { isRealtimeKeySegment } from '../../services/identityService';
@@ -76,20 +76,12 @@ export default function useChatSenderIdentity(context, late) {
       reason: `ChatImage:${event}`
     });
   }, [authUid, canonicalIdentity?.principalType, internalDriverChat, isDriver, passengerStableId, principalId, requiresPassengerStableIdForWrites, tourId]);
-  const draftStorage = useMemo(() => createPersistenceProvider({
-    namespace: 'LLT_CHAT_DRAFTS'
-  }), []);
-  const readStateStorage = useMemo(() => createPersistenceProvider({
-    namespace: 'LLT_CHAT_READ_STATE'
-  }), []);
-  const uxHintStorage = useMemo(() => createPersistenceProvider({
-    namespace: 'LLT_CHAT_UX_HINTS'
-  }), []);
-  const moderationStorage = useMemo(() => createPersistenceProvider({
-    namespace: 'LLT_CONTENT_MODERATION'
-  }), []);
+  const draftStorage = useMemo(() => createChatStorage('LLT_CHAT_DRAFTS'), []);
+  const readStateStorage = useMemo(() => createChatStorage('LLT_CHAT_READ_STATE'), []);
+  const uxHintStorage = useMemo(() => createChatStorage('LLT_CHAT_UX_HINTS'), []);
+  const moderationStorage = useMemo(() => createChatStorage('LLT_CONTENT_MODERATION'), []);
   const draftStorageKey = useMemo(() => {
-    if (!tourId) return null;
+    if (!tourId || !principalId || principalId === 'anonymous') return null;
     const chatType = internalDriverChat ? 'internal' : 'group';
     return `draft_${chatType}_${tourId}_${principalId}`;
   }, [tourId, internalDriverChat, principalId]);

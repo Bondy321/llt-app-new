@@ -240,7 +240,15 @@ const getQueueStats = async ({ scope = runtimeState.activeSessionScope, includeA
   }
 };
 
-const retryFailedActions = async ({ types, tourId, resetAttempts = false, scope = runtimeState.activeSessionScope, includeAll = false } = {}) => withQueueMutationLock(async () => {
+// Manual chat actions must never replay the other room or a photobook upload.
+const matchesChatRoom = (action, room) => {
+  if (room === undefined) return true;
+  if (room === 'internal') return action.type === 'INTERNAL_CHAT_MESSAGE';
+  return room === 'group' && (action.type === 'CHAT_MESSAGE'
+    || (action.type === 'PHOTO_UPLOAD' && action.payload?.visibility === 'group' && Boolean(action.payload?.chatMessage)));
+};
+
+const retryFailedActions = async ({ types, tourId, chatRoom, resetAttempts = false, scope = runtimeState.activeSessionScope, includeAll = false } = {}) => withQueueMutationLock(async () => {
   try {
     logger.info('OfflineSync', 'Retry failed queue actions requested', {
       types: Array.isArray(types) ? types : null,
@@ -256,7 +264,7 @@ const retryFailedActions = async ({ types, tourId, resetAttempts = false, scope 
       const shouldRetryType = !allowedTypes || allowedTypes.has(action.type);
       const shouldRetryTour = !normalizedTourId || normalizeTourId(action.tourId) === normalizedTourId;
       const shouldRetryScope = includeAll || actionMatchesScope(action, scope);
-      if (action.status !== 'failed' || !shouldRetryType || !shouldRetryTour || !shouldRetryScope) {
+      if (!matchesChatRoom(action, chatRoom) || action.status !== 'failed' || !shouldRetryType || !shouldRetryTour || !shouldRetryScope) {
         return action;
       }
 
@@ -420,10 +428,15 @@ const subscribeQueuedActions = (listener, { scope } = {}) => {
   logger.debug('OfflineSync', 'Queue actions listener subscribed', {
     listenerCount: queueListeners.size,
   });
-  getQueueRaw().then((queue) => listener(filterActionsForScope(
-    queue,
-    subscription.usesActiveScope ? runtimeState.activeSessionScope : subscription.scope,
-  )));
+  // Do not publish an older initial read after a fresher queue mutation.
+  withQueueMutationLock(async () => {
+    const queue = await getQueueRaw();
+    if (!queueListeners.has(subscription)) return;
+    listener(filterActionsForScope(
+      queue,
+      subscription.usesActiveScope ? runtimeState.activeSessionScope : subscription.scope,
+    ));
+  }).catch(() => logger.warn('OfflineSync', 'Initial queue subscription read failed'));
 
   return () => {
     queueListeners.delete(subscription);
@@ -433,6 +446,7 @@ const subscribeQueuedActions = (listener, { scope } = {}) => {
   };
 };
 module.exports = {
+  matchesChatRoom,
   enqueueAction,
   getQueuedActions,
   updateAction,

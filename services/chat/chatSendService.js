@@ -3,7 +3,6 @@ const {
   MAX_CAPTION_LENGTH,
   assertTextPassesModeration,
   buildGroupPhotoChatEndpoint,
-  createLocalMessageId,
   isTestEnv,
   logChatImageDbEvent,
   normalizeMessageTimestamp,
@@ -80,6 +79,9 @@ const sendInternalMessageDirect = async (payload, dbInstance) => {
     const validatedMessage = validateMessageText(payload.text);
     const validatedSender = validateSenderInfo(payload.senderInfo || {});
 
+    if (validatedSender.principalType !== 'driver' || !validatedSender.isDriver) {
+      throw new Error('Driver chat requires a driver identity');
+    }
     const { messageId, idempotencyKey } = resolveMessageWriteIdentity(payload, 'int');
     const clientCreatedAt = resolveClientCreatedAt(payload.timestamp);
     const payloadForDb = {
@@ -126,8 +128,10 @@ const sendDurableText = async (tourId, message, senderInfo, dbInstance, options,
     const validatedTourId = validateTourId(tourId);
     const validatedMessage = validateMessageText(message);
     const sender = validateSenderInfo(senderInfo);
-    const id = validateMessageId(options.messageId || createLocalMessageId(internal ? 'int' : 'msg'));
-    const idempotencyKey = options.idempotencyKey || id;
+    if (internal && (sender.principalType !== 'driver' || !sender.isDriver)) {
+      throw new Error('Driver chat requires a driver identity');
+    }
+    const { messageId: id, idempotencyKey } = resolveMessageWriteIdentity(options, internal ? 'int' : 'msg');
     const payload = { tourId: validatedTourId, messageId: id, text: validatedMessage,
       senderInfo: sender, timestamp: new Date().toISOString(), idempotencyKey,
       replyTo: sanitizeReplyContext(options.replyTo) };
@@ -137,6 +141,21 @@ const sendDurableText = async (tourId, message, senderInfo, dbInstance, options,
       type: internal ? 'INTERNAL_CHAT_MESSAGE' : 'CHAT_MESSAGE', tourId: validatedTourId,
       scope, createdAt: payload.timestamp, payload, attempts: 0, status: 'queued' });
     if (!queued?.success) return { success: false, error: queued?.error || 'Message could not be saved on this phone' };
+    const stored = queued.data;
+    if (stored && (stored.type !== (internal ? 'INTERNAL_CHAT_MESSAGE' : 'CHAT_MESSAGE')
+      || stored.tourId !== validatedTourId || stored.payload?.text !== validatedMessage
+      || stored.payload?.senderInfo?.principalId !== sender.principalId
+      || stored.payload?.messageId !== id)) {
+      return { success: false, error: 'Message ID is already in use by another delivery' };
+    }
+    // Re-arming a failed action must work even if the user is now offline.
+    if (stored?.status === 'failed') {
+      const retry = await offlineSyncService.updateAction(id, {
+        status: 'queued', attempts: 0, nextAttemptAt: null, lastError: null,
+      }, { scope });
+      if (!retry?.success) return { success: false, error: 'Could not queue retry' };
+    }
+    if (stored?.payload?.timestamp) payload.timestamp = stored.payload.timestamp;
     options.onDurable?.();
     const pending = { id, ...payload, senderName: sender.name, senderId: sender.principalId,
       senderType: sender.principalType, ...(sender.stablePassengerId ? { senderStableId: sender.stablePassengerId } : {}),
@@ -154,7 +173,7 @@ const sendDurableText = async (tourId, message, senderInfo, dbInstance, options,
     }
     const retryable = /timeout|timed out|network|offline|unavailable|disconnect/i.test(result.error || '');
     if (!retryable) {
-      await offlineSyncService.updateAction?.(idempotencyKey, { status: 'failed', lastError: result.error }, { scope });
+      await offlineSyncService.updateAction?.(idempotencyKey, { status: 'failed', lastError: result.error }, { scope }).catch(() => {});
       return { success: false, error: result.error, durable: true, message: { ...pending, status: 'failed' } };
     }
     return { success: true, queued: true, message: pending };

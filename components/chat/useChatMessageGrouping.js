@@ -1,23 +1,20 @@
 // screens/ChatScreen.js - Premium Chat Experience
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { buildChatTimelineItems, buildReplyTargetIndex, buildUnreadSummary, buildChatSearchResults, URL_REGEX, isMessageOwnedByCurrentSession } from "./chatShared";
+import { shouldShowUnreadJump } from '../../utils/chatTimeline';
 export default function useChatMessageGrouping(context, late) {
   const {
     canonicalIdentity,
-    currentScrollYRef,
     getMessageTimestamp,
     lastSeenTimestamp,
-    messageListRef,
     searchQuery,
     sessionUnreadBoundaryTimestamp,
     setShowJumpToUnread,
-    unreadAnchorY,
-    updateUnreadJumpVisibility,
     visibleMessages
   } = context;
   // Parse message text for links
   const parseMessageText = useCallback(text => {
-    if (!text) return [{
+    if (typeof text !== 'string' || !text) return [{
       type: 'text',
       content: ''
     }];
@@ -53,7 +50,7 @@ export default function useChatMessageGrouping(context, late) {
     if (!lastSeenTimestamp) return null;
     const unreadMessage = visibleMessages.find(message => {
       const timestamp = getMessageTimestamp(message);
-      return timestamp && timestamp > lastSeenTimestamp && !isMessageOwnedByCurrentSession(message, canonicalIdentity);
+      return !message.deleted && timestamp && timestamp > lastSeenTimestamp && !isMessageOwnedByCurrentSession(message, canonicalIdentity);
     });
     return unreadMessage?.id || null;
   }, [visibleMessages, lastSeenTimestamp, getMessageTimestamp, canonicalIdentity]);
@@ -68,29 +65,20 @@ export default function useChatMessageGrouping(context, late) {
     return groupedMessages.findIndex(item => item.type === 'message' && item.data?.id === unreadAnchorMessageId);
   }, [groupedMessages, unreadAnchorMessageId]);
   const replyTargetIndex = useMemo(() => buildReplyTargetIndex(groupedMessages), [groupedMessages]);
+  // Row onLayout coordinates are local to FlatList cells (usually y=0).
+  // A stable viewability callback also works before the unread cell is mounted.
+  const visibleIndices = useRef([]);
+  const onViewableItemsChanged = useCallback(({ viewableItems }) => {
+    visibleIndices.current = viewableItems.map(item => item.index).filter(Number.isInteger);
+    setShowJumpToUnread(shouldShowUnreadJump(late.current.unreadAnchorIndex, visibleIndices.current));
+  }, [late, setShowJumpToUnread]);
   useEffect(() => {
-    if (!unreadAnchorMessageId || unreadAnchorY == null) {
-      setShowJumpToUnread(false);
-      return;
-    }
-    updateUnreadJumpVisibility(currentScrollYRef.current, unreadAnchorY);
-  }, [currentScrollYRef, setShowJumpToUnread, unreadAnchorMessageId, unreadAnchorY, updateUnreadJumpVisibility]);
+    setShowJumpToUnread(shouldShowUnreadJump(unreadAnchorIndex, visibleIndices.current));
+  }, [setShowJumpToUnread, unreadAnchorIndex]);
   const jumpToUnread = useCallback(() => {
-    if (unreadAnchorIndex >= 0) {
-      messageListRef.current?.scrollToIndex({
-        index: unreadAnchorIndex,
-        animated: true,
-        viewOffset: 80
-      });
-      return;
-    }
-    if (unreadAnchorY == null) return;
-    messageListRef.current?.scrollToOffset({
-      offset: Math.max(unreadAnchorY - 80, 0),
-      animated: true
-    });
-  }, [messageListRef, unreadAnchorIndex, unreadAnchorY]);
-  const unreadSummary = useMemo(() => buildUnreadSummary(visibleMessages.filter(message => !isMessageOwnedByCurrentSession(message, canonicalIdentity)), {
+    if (unreadAnchorIndex >= 0) late.current.jumpToMessageById(unreadAnchorMessageId);
+  }, [late, unreadAnchorMessageId, unreadAnchorIndex]);
+  const unreadSummary = useMemo(() => buildUnreadSummary(visibleMessages.filter(message => !message.deleted && !isMessageOwnedByCurrentSession(message, canonicalIdentity)), {
     lastSeenTimestamp,
     currentUserId: null
   }), [visibleMessages, lastSeenTimestamp, canonicalIdentity]);
@@ -103,6 +91,7 @@ export default function useChatMessageGrouping(context, late) {
     unreadAnchorIndex,
     replyTargetIndex,
     jumpToUnread,
+    onViewableItemsChanged,
     unreadSummary,
     searchResults,
     messageLookupById
@@ -114,6 +103,7 @@ export default function useChatMessageGrouping(context, late) {
     unreadAnchorIndex,
     replyTargetIndex,
     jumpToUnread,
+    onViewableItemsChanged,
     unreadSummary,
     searchResults,
     messageLookupById

@@ -66,6 +66,32 @@ const buildStatusPayload = ({
   };
 };
 
+// A delayed disconnect registration must not publish a stale 'online' or
+// 'typing' value after the room was closed (or clear a newer session's value).
+const statusOperations = new WeakMap();
+const publishStatus = async (db, path, active, buildPayload) => {
+  const pending = statusOperations.get(db) || new Map();
+  statusOperations.set(db, pending);
+  const owner = {};
+  pending.set(path, owner);
+  try {
+    const ref = db.ref(path);
+    const disconnect = ref.onDisconnect?.();
+    if (active) {
+      if (typeof disconnect?.remove !== 'function') throw new Error('Realtime disconnect cleanup is unavailable');
+      await disconnect.remove();
+    } else {
+      await disconnect?.cancel?.();
+    }
+    if (pending.get(path) !== owner) return { success: false, superseded: true };
+    if (active) await ref.set(buildPayload());
+    else await ref.remove();
+    return { success: true };
+  } finally {
+    if (pending.get(path) === owner) pending.delete(path);
+  }
+};
+
 const setTypingStatus = async (tourId, userId, userName, isTyping, isDriver = false, dbInstance, options = {}) => {
   try {
     const validatedTourId = validateTourId(tourId);
@@ -78,27 +104,10 @@ const setTypingStatus = async (tourId, userId, userName, isTyping, isDriver = fa
     if (!db) return { success: false };
 
     const ownership = resolveStatusOwnership({ validatedTourId, actorKey, isDriver, options });
-    const typingRef = db.ref(getChatSessionStatusPath('typing', scope, ownership.appSessionId));
-
-    if (isTyping) {
-      const disconnect = typingRef.onDisconnect?.();
-      if (typeof disconnect?.remove !== 'function') throw new Error('Realtime disconnect cleanup is unavailable');
-      await disconnect.remove();
-      await typingRef.set(buildStatusPayload({
-        validatedTourId,
-        actorKey,
-        userName,
-        isDriver,
-        scope,
-        options,
-        expiryMs: CHAT_TYPING_EXPIRY_MS,
+    return await publishStatus(db, getChatSessionStatusPath('typing', scope, ownership.appSessionId), isTyping,
+      () => buildStatusPayload({
+        validatedTourId, actorKey, userName, isDriver, scope, options, expiryMs: CHAT_TYPING_EXPIRY_MS,
       }));
-    } else {
-      await typingRef.onDisconnect?.().cancel?.();
-      await typingRef.remove();
-    }
-
-    return { success: true };
   } catch (error) {
     logChatEvent('warn', 'typing_status_update_failed', {
       tourId: typeof tourId === 'string' ? tourId.trim() : null,
@@ -194,27 +203,10 @@ const setOnlinePresence = async (tourId, userId, userName, isOnline, isDriver = 
     if (!db) return { success: false };
 
     const ownership = resolveStatusOwnership({ validatedTourId, actorKey, isDriver, options });
-    const presenceRef = db.ref(getChatSessionStatusPath('presence', scope, ownership.appSessionId));
-
-    if (isOnline) {
-      const disconnect = presenceRef.onDisconnect?.();
-      if (typeof disconnect?.remove !== 'function') throw new Error('Realtime disconnect cleanup is unavailable');
-      await disconnect.remove();
-      await presenceRef.set(buildStatusPayload({
-        validatedTourId,
-        actorKey,
-        userName,
-        isDriver,
-        scope,
-        options,
-        expiryMs: CHAT_PRESENCE_EXPIRY_MS,
+    return await publishStatus(db, getChatSessionStatusPath('presence', scope, ownership.appSessionId), isOnline,
+      () => buildStatusPayload({
+        validatedTourId, actorKey, userName, isDriver, scope, options, expiryMs: CHAT_PRESENCE_EXPIRY_MS,
       }));
-    } else {
-      await presenceRef.onDisconnect?.().cancel?.();
-      await presenceRef.remove();
-    }
-
-    return { success: true };
   } catch (error) {
     logChatEvent('warn', 'presence_update_failed', {
       tourId: typeof tourId === 'string' ? tourId.trim() : null,

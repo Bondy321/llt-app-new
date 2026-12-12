@@ -402,6 +402,8 @@ Source doc: `docs/data-contracts/operational-update-integrity.md`
 Source doc: `docs/reactions-write-contract.md`
 Delivery source doc: `docs/data-contracts/chat-delivery.md`
 
+Keep numeric and legacy ISO live queries bounded separately. Manual retries must select the exact room as well as the session. Only group uploads with dependent chat messages belong to the group outbox. Never clear a newer edit when a previous send reaches durable storage.
+
 Message roots:
 
 - Group chat: `chats/{tourId}/messages`

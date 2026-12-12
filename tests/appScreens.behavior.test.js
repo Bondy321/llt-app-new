@@ -23,6 +23,8 @@ let mapError = false;
 let interceptLocation = null;
 let setMapConnection;
 let messages = [];
+let addReaction = success;
+let deletionCount = 0;
 let subscriptionError = false;
 const subscribe = (_tour, callback, _db, options) => { if (subscriptionError) options.onError(new Error('offline')); else callback(messages); return noop; };
 const offline = {
@@ -31,6 +33,9 @@ const offline = {
   subscribeQueuedActions: () => noop, replayQueue: success, enqueueAction: async (action) => { enqueued.push(action); return { success: true }; }, updateAction: success, removeAction: success,
 };
 nativeMocks.install({ resolveModule(request) {
+  if (request.endsWith('/services/hapticsService')) return {
+    ImpactFeedbackStyle: {}, NotificationFeedbackType: {}, impactAsync: noop, notificationAsync: noop,
+  };
   if (request === '@react-native-community/netinfo') return { fetch: async () => ({ isConnected: true, type: 'wifi' }) };
   if (request === 'expo-media-library') return {};
   if (request === 'expo-image') return { Image: host('ExpoImage') };
@@ -74,9 +79,13 @@ nativeMocks.install({ resolveModule(request) {
     fetchTourPhotosPage: async () => ({ items: photos, hasMore: false }),
     subscribeToPrivatePhotos: () => noop, subscribeToTourPhotos: () => noop,
   };
-  if (request.endsWith('/services/contentModerationService')) return { checkTextForObjectionableContent: () => ({ allowed: true }), createContentReport: async (report) => { reports.push(report); return { success: true }; } };
+  if (request.endsWith('/services/contentModerationService')) return {
+    REPORT_REASON_OPTIONS: [{ key: 'spam_or_scam', label: 'Spam or scam' }, { key: 'other', label: 'Other concern' }],
+    checkTextForObjectionableContent: () => ({ allowed: true }), createContentReport: async (report) => { reports.push(report); return { success: true }; } };
   if (request.endsWith('/services/offlineSyncService')) return { __esModule: true, default: offline, ...offline };
   if (request.endsWith('/services/chatService')) return {
+    deleteMessage: async () => { deletionCount += 1; return { success: true }; },
+    addReaction: (...args) => addReaction(...args),
     subscribeToChatMessages: subscribe, subscribeToInternalDriverChat: subscribe,
     subscribeToTypingIndicators: () => noop, subscribeToPresence: () => noop,
     sendMessage: async (_tour, text, _sender, _db, options) => ({ success: true, message: { id: options.messageId, text, timestamp: Date.now() } }),
@@ -116,6 +125,83 @@ for (const internalDriverChat of [false, true]) {
     });
   }
 }
+
+test('chat refuses invalid rooms before mounting private listeners or a composer', async t => {
+  const Screen = require('../screens/ChatScreen').default;
+  const Controller = require('../components/chat/ChatController').default;
+  for (const props of [{}, { tourId: 'TEST', internalDriverChat: true }]) {
+    let renderer;
+    await act(async () => { renderer = create(React.createElement(Screen, { ...props, canonicalIdentity: identity, onBack: noop })); });
+    t.after(() => act(async () => renderer.unmount()));
+    assert.equal(renderer.root.findAllByType(Controller).length, 0);
+  }
+});
+
+test('search filters without text, reports with a reason and confirms deletion in the actual group view', async t => {
+  const Screen = require('../screens/ChatScreen').default;
+  const View = require('../components/chat/ChatView').default;
+  const row = { senderId: 'other', senderName: 'Sam', type: 'text', status: 'sent', text: 'Coach departure', timestamp: 1000 };
+  messages = [
+    { ...row, id: 'link', text: 'Coach link https://example.org' },
+    { ...row, id: 'removed', deleted: true },
+    { ...row, id: 'mine', senderId: 'passenger:test', senderStableId: 'test', senderType: 'passenger', timestamp: 3000 },
+  ];
+  subscriptionError = false;
+  reports = [];
+  deletionCount = 0;
+  let renderer;
+  await act(async () => { renderer = create(React.createElement(Screen, {
+    tourId: 'TEST', canonicalIdentity: identity, bookingData: { id: 'TEST123' }, onBack: noop,
+  })); });
+  t.after(() => act(async () => renderer.unmount()));
+  const view = () => renderer.root.findByType(View).props;
+  const action = label => renderer.root.findAll(node => node.props.label === label && typeof node.props.onPress === 'function')[0];
+  const press = label => act(async () => action(label).props.onPress());
+  await act(async () => { view().setIsSearchOpen(true); view().setSearchFilter('links'); });
+  assert.deepEqual(view().filteredSearchResults.map(row => row.id), ['link']);
+  await act(async () => { view().setSearchFilter('all'); view().setSearchQuery('coach'); });
+  assert.deepEqual(view().filteredSearchResults.map(row => row.id), ['mine', 'link']);
+  await act(async () => view().cycleSearchResult(1));
+  assert.equal(view().activeSearchResultMessageId, 'link');
+  await act(async () => view().handleMessageLongPress(messages[0]));
+  await press('Reply');
+  assert.equal(view().isSearchOpen, false);
+  assert.equal(view().replyingToMessage.messageId, 'link');
+  await act(async () => view().handleMessageLongPress(messages[0]));
+  await press('Report message');
+  assert.equal(reports.length, 0);
+  await press('Other concern');
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].reason, 'other');
+  assert.equal(reports[0].sourcePath, 'chats/TEST/messages/link');
+  assert.equal(view().replyingToMessage, null);
+  await act(async () => view().handleMessageLongPress(messages[2]));
+  await press('Delete message');
+  assert.equal(deletionCount, 0);
+  await press('Delete for everyone');
+  assert.equal(deletionCount, 1);
+});
+
+test('a rejected reaction preserves concurrent reactions from other people', async t => {
+  const Screen = require('../screens/ChatScreen').default;
+  const View = require('../components/chat/ChatView').default;
+  messages = [{ id: 'react', senderId: 'other', senderName: 'Sam', timestamp: 1000, text: 'Hi' }];
+  subscriptionError = false;
+  let renderer, finish, pending;
+  addReaction = () => new Promise(resolve => { finish = resolve; });
+  await act(async () => { renderer = create(React.createElement(Screen, {
+    tourId: 'TEST', canonicalIdentity: identity, bookingData: { id: 'TEST123' }, onBack: noop,
+  })); });
+  t.after(() => { addReaction = success; return act(async () => renderer.unmount()); });
+  const view = () => renderer.root.findByType(View).props;
+  await act(async () => { pending = view().handleReaction('react', '👍'); });
+  assert.equal(view().messages[0].reactions['👍'].length, 1);
+  await act(async () => view().setMessages(rows => rows.map(row => ({
+    ...row, reactions: { '👍': [...row.reactions['👍'], 'another'], '🎉': ['other'] },
+  }))));
+  await act(async () => { finish({ success: false }); await pending; });
+  assert.deepEqual(view().messages[0].reactions, { '👍': ['another'], '🎉': ['other'] });
+});
 
 for (const group of [false, true]) {
   for (const populated of [false, true]) {

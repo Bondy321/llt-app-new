@@ -26,13 +26,6 @@ export default function useChatInteractionState(context, late) {
   const resolvedWindowWidth = windowWidth || DEFAULT_CHAT_WINDOW_WIDTH;
   const chatImageSize = useMemo(() => Math.max(120, Math.min(260, resolvedWindowWidth * 0.55)), [resolvedWindowWidth]);
   const replyBubbleMinWidth = useMemo(() => Math.max(120, Math.min(260, resolvedWindowWidth * 0.58)), [resolvedWindowWidth]);
-  const fullScreenImageStyle = useMemo(() => {
-    const size = Math.max(1, resolvedWindowWidth);
-    return {
-      width: size,
-      height: size
-    };
-  }, [resolvedWindowWidth]);
   const composerBottomInset = insets.bottom > 0 ? Math.max(insets.bottom, SPACING.md) : SPACING.md;
   const currentUser = getCurrentAuthUser();
   const {
@@ -78,7 +71,6 @@ export default function useChatInteractionState(context, late) {
     resolvedWindowWidth,
     chatImageSize,
     replyBubbleMinWidth,
-    fullScreenImageStyle,
     composerBottomInset,
     currentUser,
     identityBinding,
@@ -107,7 +99,6 @@ export default function useChatInteractionState(context, late) {
     resolvedWindowWidth,
     chatImageSize,
     replyBubbleMinWidth,
-    fullScreenImageStyle,
     composerBottomInset,
     currentUser,
     identityBinding,

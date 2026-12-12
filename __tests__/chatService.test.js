@@ -1155,3 +1155,71 @@ test('chat subscriptions normalize canonical maps and ignore malformed reaction 
   unsubscribeGroup();
   unsubscribeInternal();
 });
+
+test('a failed message requeued offline keeps one ID and can replay again', async () => {
+  const queue = require('../services/offlineSyncService');
+  const scope = { principalId: 'driver:TEST', role: 'driver', tourId: 'TEST_RETRY' };
+  const sender = { principalId: scope.principalId, principalType: 'driver', name: 'Test', isDriver: true };
+  const db = { ref: () => ({ transaction: async (_updater, _complete, local) => {
+    assert.equal(local, false);
+    throw new Error('permission denied');
+  } }) };
+  const options = { messageId: 'retry-once' };
+  try {
+    const failure = await sendInternalDriverMessage(scope.tourId, 'First', sender, db, options);
+    assert.equal(failure.durable, true);
+    assert.equal(failure.error, 'permission denied');
+    assert.equal((await queue.getQueuedActions({ scope })).data[0].status, 'failed');
+    const collision = await sendInternalDriverMessage(scope.tourId, 'Different', sender, db, options);
+    assert.equal(collision.success, false);
+    const result = await sendInternalDriverMessage(scope.tourId, 'First', sender, db, { ...options, online: false });
+    assert.equal(result.queued, true);
+    const remaining = (await queue.getQueuedActions({ scope })).data;
+    assert.equal(remaining.length, 1);
+    assert.equal(remaining[0].status, 'queued');
+    assert.equal(remaining[0].id, options.messageId);
+    assert.equal(result.message.timestamp, failure.message.timestamp);
+  } finally {
+    await queue.purgeActionsForScope({ scope });
+  }
+});
+
+test('invalid message identity and passenger requests to the driver room fail before queuing', async () => {
+  const sender = { name: 'Test', userId: 'pax', stablePassengerId: 'pax', principalType: 'passenger' };
+  const options = { online: false, onDurable: () => assert.fail('invalid action was saved') };
+  const rejected = await sendInternalDriverMessage('TEST', 'Private', sender, null, options);
+  assert.match(rejected.error, /driver identity/i);
+  const mismatch = await sendMessage('TEST', 'Group', sender, null, { ...options, messageId: 'msg-a', idempotencyKey: 'msg-b' });
+  assert.match(mismatch.error, /idempotency key/i);
+});
+
+test('a queue read failure after persistence cannot turn a saved message into a duplicate draft', async () => {
+  const queue = require('../services/offlineSyncService');
+  const { storage, QUEUE_KEY } = require('../services/offline-sync/offlineSyncContext');
+  const scope = { principalId: 'driver:ACK', role: 'driver', tourId: 'TEST_ACK' };
+  const sender = { principalId: scope.principalId, principalType: 'driver', name: 'Test', isDriver: true };
+  const read = storage.getItemAsync;
+  const write = storage.setItemAsync;
+  let published = false;
+  let cleared = 0;
+  try {
+    storage.setItemAsync = async (key, value) => {
+      await write(key, value);
+      if (key === QUEUE_KEY) published = true;
+    };
+    storage.getItemAsync = async key => {
+      if (published) throw new Error('temporary storage read failure');
+      return read(key);
+    };
+    const result = await sendMessage(scope.tourId, 'Once', sender, undefined, {
+      online: false, messageId: 'ack-1', onDurable: () => { cleared++; },
+    });
+    assert.equal(published, true);
+    assert.equal(result.queued, true);
+    assert.equal(cleared, 1);
+  } finally {
+    storage.getItemAsync = read;
+    storage.setItemAsync = write;
+    await queue.purgeActionsForScope({ scope });
+  }
+});

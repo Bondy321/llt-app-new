@@ -75,22 +75,27 @@ const sanitizeReplyContext = (replyTo) => {
   };
 };
 
+const normalizeStoredMessage = (id, data) => {
+  const row = normalizeMessageTimestamp({ ...data, id });
+  if (!row.deleted && !row.isDeleted) return row;
+  return { id, timestamp: row.timestamp, timestampRaw: row.timestampRaw, timestampMs: row.timestampMs,
+    senderId: row.senderId, senderStableId: row.senderStableId, senderType: row.senderType,
+    isDriver: row.isDriver, text: '', deleted: true, reactions: {} };
+};
+
 const buildMessagesFromSnapshot = (snapshot) => {
   const messages = [];
 
   if (snapshot.exists()) {
     snapshot.forEach((childSnapshot) => {
-      messages.push(normalizeMessageTimestamp({
-        id: childSnapshot.key,
-        ...childSnapshot.val(),
-      }));
+      messages.push(normalizeStoredMessage(childSnapshot.key, childSnapshot.val()));
     });
   }
 
   messages.sort((a, b) => {
     const aTs = a.timestampMs ?? parseTimestampToMillis(a.timestamp) ?? 0;
     const bTs = b.timestampMs ?? parseTimestampToMillis(b.timestamp) ?? 0;
-    return aTs - bTs;
+    return aTs - bTs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   });
 
   return messages;
@@ -126,14 +131,23 @@ const getChatSessionStatusPath = (statusType, scope = 'group', appSessionId) => 
 const buildTimestampQuery = (messagesRef, {
   limit,
   beforeTimestamp = null,
+  beforeMessageId = null,
+  startTimestamp,
+  overfetch = 0,
 } = {}) => {
-  const safeLimit = normalizeMessageLimit(limit, DEFAULT_LIVE_MESSAGE_LIMIT);
+  const safeLimit = normalizeMessageLimit(limit, DEFAULT_LIVE_MESSAGE_LIMIT) + overfetch;
   let queryRef = typeof messagesRef?.orderByChild === 'function'
     ? messagesRef.orderByChild('timestamp')
     : messagesRef;
 
+  if (startTimestamp !== undefined && typeof queryRef?.startAt === 'function') {
+    queryRef = queryRef.startAt(startTimestamp);
+  }
+
   if (beforeTimestamp !== null && beforeTimestamp !== undefined && typeof queryRef?.endAt === 'function') {
-    queryRef = queryRef.endAt(beforeTimestamp);
+    queryRef = beforeMessageId
+      ? queryRef.endAt(beforeTimestamp, validateMessageId(beforeMessageId))
+      : queryRef.endAt(beforeTimestamp);
   }
 
   if (typeof queryRef?.limitToLast === 'function') {
@@ -156,7 +170,7 @@ const hydrateGroupPhotoMessages = async (tourId, messages, resolveMediaFn = null
 } = {}) => {
   const safeMessages = Array.isArray(messages) ? messages : [];
   const photoMessages = safeMessages.filter((message) => (
-    message?.type === 'image' && typeof message.photoId === 'string' && message.photoId.trim()
+    message?.type === 'image' && !message.deleted && !message.isDeleted && typeof message.photoId === 'string' && message.photoId.trim()
   ));
   if (photoMessages.length === 0) return safeMessages;
   const resolver = resolveMediaFn || require('../photoService').resolveGroupPhotoMedia;
@@ -184,6 +198,7 @@ const hydrateGroupPhotoMessages = async (tourId, messages, resolveMediaFn = null
   await Promise.all([worker(), worker()]);
   const mediaById = new Map(hydrated.map((photo) => [photo.id, photo]));
   return photoPlaceholders(safeMessages, 'retryable').map((message) => {
+    if (message.deleted || message.isDeleted) return message;
     const media = mediaById.get(message.photoId);
     if (!media) return message;
     const imageUrl = media.viewerUrl || media.sourceUrl || media.thumbnailUrl || null;
@@ -210,6 +225,7 @@ module.exports = {
   hydrateGroupPhotoMessages,
   photoPlaceholders,
   normalizeChatScope,
+  normalizeStoredMessage,
   readMessagesFromSnapshot,
   sanitizeReplyContext,
 };

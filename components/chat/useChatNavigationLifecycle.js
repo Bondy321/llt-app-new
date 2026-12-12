@@ -1,11 +1,10 @@
 import { normalizeSearchQuery } from './chatShared';
 // screens/ChatScreen.js - Premium Chat Experience
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { Text } from 'react-native';
 import styles from "./chatStyles";
 export default function useChatNavigationLifecycle(context, late) {
   const {
-    activeSearchResultIndex,
     activeSearchResultMessageId,
     filteredSearchResults,
     highlightedReplyTargetMessageId,
@@ -28,20 +27,25 @@ export default function useChatNavigationLifecycle(context, late) {
     const timeoutId = setTimeout(() => setHighlightedReplyTargetMessageId(null), 2200);
     return () => clearTimeout(timeoutId);
   }, [highlightedReplyTargetMessageId, setHighlightedReplyTargetMessageId]);
+  const lastJump = useRef(null);
   useEffect(() => {
-    setActiveSearchResultIndex(0);
-  }, [searchQuery, searchFilter, setActiveSearchResultIndex]);
-  useEffect(() => {
-    if (!isSearchOpen) return;
-    if (filteredSearchResults.length === 0) return;
-    jumpToMessageById(activeSearchResultMessageId);
-  }, [isSearchOpen, filteredSearchResults.length, activeSearchResultMessageId, jumpToMessageById]);
+    if (!isSearchOpen || !activeSearchResultMessageId) {
+      lastJump.current = null;
+      return undefined;
+    }
+    const key = JSON.stringify([searchQuery, searchFilter, activeSearchResultMessageId]);
+    if (key === lastJump.current) return undefined;
+    const timer = setTimeout(() => {
+      lastJump.current = key;
+      jumpToMessageById(activeSearchResultMessageId);
+    }, 160);
+    return () => clearTimeout(timer);
+  }, [isSearchOpen, searchQuery, searchFilter, activeSearchResultMessageId, jumpToMessageById]);
   const cycleSearchResult = useCallback(direction => {
-    if (filteredSearchResults.length === 0) return;
-    const nextIndex = (activeSearchResultIndex + direction + filteredSearchResults.length) % filteredSearchResults.length;
-    setActiveSearchResultIndex(nextIndex);
-    jumpToMessageById(filteredSearchResults[nextIndex]?.id);
-  }, [filteredSearchResults, activeSearchResultIndex, setActiveSearchResultIndex, jumpToMessageById]);
+    const count = filteredSearchResults.length;
+    if (!count) return;
+    setActiveSearchResultIndex(index => (Math.min(index, count - 1) + direction + count) % count);
+  }, [filteredSearchResults.length, setActiveSearchResultIndex]);
   const renderHighlightedText = useCallback((content, isSelf) => {
     const normalizedQuery = normalizeSearchQuery(searchQuery);
     if (!normalizedQuery || typeof content !== 'string') {

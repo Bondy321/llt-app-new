@@ -28,7 +28,6 @@ import useChatMessageGrouping from "./useChatMessageGrouping";
 import useChatSearchResults from "./useChatSearchResults";
 import useChatMessageNavigation from "./useChatMessageNavigation";
 import useChatNavigationLifecycle from "./useChatNavigationLifecycle";
-import useChatMessageRenderer from "./useChatMessageRenderer";
 import useChatTimelineRenderer from "./useChatTimelineRenderer";
 import useChatEmptyRenderer from "./useChatEmptyRenderer";
 export default function ChatController({
@@ -84,7 +83,6 @@ export default function ChatController({
   useChatSearchResults(late.current, late);
   useChatMessageNavigation(late.current, late);
   useChatNavigationLifecycle(late.current, late);
-  useChatMessageRenderer(late.current, late);
   useChatTimelineRenderer(late.current, late);
   useChatEmptyRenderer(late.current, late);
   return <ChatView {...late.current} />;
