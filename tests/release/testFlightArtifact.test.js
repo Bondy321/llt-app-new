@@ -72,7 +72,12 @@ const jobSteps = (source, name) => {
   assert.ok(match, name);
   return match[1].split(/^      - /mu).slice(1).map((block) => {
     const condition = /^        if: (.+)$/mu.exec(block)?.[1];
-    if (condition) assert.equal(condition, '${{ !inputs.eas_build_id }}');
+    if (condition && name === 'build-production' && block.startsWith('name: Validate and stage iOS Firebase configuration for Expo\n')) {
+      assert.equal(condition, "${{ inputs.platform != 'android' }}");
+      assert.match(block, /^        run: node scripts\/release\/prepareIosFirebase\.js\s*$/mu);
+    } else if (condition) {
+      assert.equal(condition, '${{ !inputs.eas_build_id }}');
+    }
     const run = /^        run: (.+)$/mu.exec(block)?.[1];
     const command = run === '|' ? block.slice(block.indexOf('        run: |') + '        run: |'.length).trim() : run;
     return { condition, command };

@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const BUNDLE_ID = 'com.lochlomondtravel.tourapp';
+const IOS_APP_ID = '1:500767842880:ios:eaedd7a6ee4c6ca0a4f5a5';
 
 const checkNativeToolchainConfig = (config = require('../../app.config').expo) => {
   const properties = config.plugins?.find(plugin => Array.isArray(plugin) && plugin[0] === 'expo-build-properties')?.[1];
@@ -18,10 +19,13 @@ const checkNativeToolchainConfig = (config = require('../../app.config').expo) =
   return { kotlinVersion: '2.4.0', minSdkVersion: 24, useFrameworks: 'dynamic' };
 };
 
-const checkNativeAppCheckConfig = ({ env = process.env, read = (name) => fs.readFileSync(path.resolve(name), 'utf8') } = {}) => {
+const checkNativeAppCheckConfig = ({
+  env = process.env, read = (name) => fs.readFileSync(path.resolve(name), 'utf8'),
+  app = require('../../app.config').expo,
+} = {}) => {
   const platform = env.EAS_BUILD_PLATFORM;
   if (!['ios', 'android'].includes(platform)) return { checked: false, reason: 'not-native-build' };
-  checkNativeToolchainConfig();
+  checkNativeToolchainConfig(app);
   const projectId = env.EXPO_PUBLIC_FIREBASE_PROJECT_ID;
   if (!projectId) throw new Error('Native Firebase project ID is required');
   if (platform === 'android') {
@@ -33,8 +37,23 @@ const checkNativeAppCheckConfig = ({ env = process.env, read = (name) => fs.read
   } else {
     const config = read(env.GOOGLE_SERVICES_PLIST || './GoogleService-Info.plist');
     const value = (key) => new RegExp(`<key>\\s*${key}\\s*</key>\\s*<string>([^<]+)</string>`, 'u').exec(config)?.[1];
+    if (app.ios?.bundleIdentifier !== BUNDLE_ID
+      || app.ios.entitlements?.['com.apple.developer.devicecheck.appattest-environment'] !== 'production'
+      || !app.plugins.includes('@react-native-firebase/app')
+      || !app.plugins.includes('@react-native-firebase/app-check')) {
+      throw new Error('iOS App Attest requires the LLT bundle, production entitlement and Firebase plugins');
+    }
     if (value('PROJECT_ID') !== projectId || value('BUNDLE_ID') !== BUNDLE_ID || !value('GOOGLE_APP_ID')?.includes(':ios:')) {
       throw new Error('iOS Firebase configuration does not match this project and bundle');
+    }
+    if (projectId === 'loch-lomond-travel' || ['testflight', 'production'].includes(env.EAS_BUILD_PROFILE)
+      || env.LLT_REQUIRE_PRODUCTION_APPCHECK === 'true') {
+      if (projectId !== 'loch-lomond-travel' || value('GOOGLE_APP_ID') !== IOS_APP_ID
+        || value('GCM_SENDER_ID') !== '500767842880' || !value('API_KEY')?.trim()
+        || env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID !== '500767842880'
+        || !/^1:500767842880:(ios|web):[a-f0-9]+$/u.test(env.EXPO_PUBLIC_FIREBASE_APP_ID || '')) {
+        throw new Error('iOS Firebase configuration must match the registered LLT iPhone app and JS project');
+      }
     }
   }
   return { checked: true, platform, projectId };
