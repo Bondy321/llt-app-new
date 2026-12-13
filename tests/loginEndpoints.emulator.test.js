@@ -70,6 +70,7 @@ const newIdentity = async ({ adminMfa = false, secondFactor = null } = {}) => {
     // Emulator-only synthetic verified claims. This tests server authorization,
     // not the external Identity Platform factor enrolment ceremony.
     const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());
+    payload.email_verified = true;
     payload.firebase = { ...payload.firebase, sign_in_provider: 'password', sign_in_second_factor: adminMfa ? 'totp' : secondFactor };
     token = [Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url'),
       Buffer.from(JSON.stringify(payload)).toString('base64url'), ''].join('.');

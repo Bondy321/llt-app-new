@@ -2,9 +2,14 @@
 export function adminBuildPolicy({ command, mode, environment = {} }) {
   if (command !== 'build') return { outDir: 'dist' };
   if (mode === 'verification') return { outDir: 'verification-dist' };
-  const key = environment.VITE_FIREBASE_APPCHECK_SITE_KEY?.trim();
-  if (!key || !/^[A-Za-z0-9_-]{20,}$/.test(key) || /placeholder|synthetic|example|changeme/i.test(key)) {
-    throw new Error('Production admin build requires the registered VITE_FIREBASE_APPCHECK_SITE_KEY. Configure the real reCAPTCHA Enterprise App Check provider before building deployable output. CI compile-only checks may use --mode verification (verification-dist).');
+  // Internal operations relies on the exact LLT Auth project, TOTP and
+  // server-side approval. Never ship a verification or cross-project build.
+  if (environment.VITE_FIREBASE_PROJECT_ID !== 'loch-lomond-travel'
+    || environment.VITE_FIREBASE_APP_ID !== '1:500767842880:web:b27b5630eed50e6ea4f5a5'
+    || environment.VITE_FIREBASE_AUTH_DOMAIN !== 'loch-lomond-travel.firebaseapp.com'
+    || environment.VITE_FIREBASE_DATABASE_URL !== 'https://loch-lomond-travel-default-rtdb.europe-west1.firebasedatabase.app'
+    || !environment.VITE_FIREBASE_API_KEY?.trim()) {
+    throw new Error('Production admin build requires the LLT Firebase web registration and database.');
   }
   return { outDir: 'dist' };
 }

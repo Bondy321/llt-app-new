@@ -42,4 +42,6 @@ const applyAuthenticatedCors = (req, res) => {
   return allowed;
 };
 
-module.exports = { applyAuthenticatedCors, isAllowedAdminOrigin };
+const isHostedAdminOrigin = (/** @type {string} */ origin) => DEFAULT_ADMIN_PORTAL_ORIGINS.has(origin);
+
+module.exports = { applyAuthenticatedCors, isAllowedAdminOrigin, isHostedAdminOrigin };

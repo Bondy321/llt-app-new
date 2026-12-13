@@ -1784,6 +1784,7 @@
         ".value"
       ],
       "$uid": {
+        ".read": "auth != null && auth.uid === $uid && auth.token.firebase.sign_in_provider === 'password' && data.val() === true",
         ".write": "(auth == null || auth.lltMediaPublisher !== true) && ((auth == null || auth.lltNotificationIssuer !== true) && ((auth == null || auth.lltSessionIssuer !== true) && (auth != null && (auth.uid === '9CWQ4705gVRkfW5Xki5LyvrmVp23' && auth.token.firebase.sign_in_second_factor === 'totp'))))",
         ".validate": "(auth != null && auth.lltMediaPublisher === true) || ((auth != null && auth.lltNotificationIssuer === true) || ((auth != null && auth.lltTourPublisher === true) || ((auth != null && auth.lltSessionIssuer === true) || (!newData.exists() || newData.val() === true))))"
       }

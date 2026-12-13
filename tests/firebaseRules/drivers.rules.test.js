@@ -28,6 +28,24 @@ const parseHost = () => {
 
 const rules = fs.readFileSync(path.resolve(__dirname, '../../database.rules.json'), 'utf8');
 
+test('password-only setup can confirm just the caller’s own true admin flag', async () => {
+  const password = { firebase: { sign_in_provider: 'password' } };
+  const delegate = testEnv.authenticatedContext(DELEGATED_ADMIN_UID, password).database(dbUrl);
+  const other = testEnv.authenticatedContext(OTHER_AUTH_UID, password).database(dbUrl);
+  const own = `admin_users/${DELEGATED_ADMIN_UID}`;
+  assert.equal((await assertSucceeds(delegate.ref(own).once('value'))).val(), true);
+  await assertFails(delegate.ref('admin_users').once('value'));
+  await assertFails(delegate.ref(`admin_users/${ADMIN_UID}`).once('value'));
+  await assertFails(delegate.ref('drivers').once('value'));
+  await assertFails(delegate.ref(own).remove());
+  await assertFails(other.ref(own).once('value'));
+  await assertFails(other.ref(`admin_users/${OTHER_AUTH_UID}`).once('value'));
+  await assertFails(testEnv.authenticatedContext(DELEGATED_ADMIN_UID, {
+    firebase: { sign_in_provider: 'anonymous' },
+  }).database(dbUrl).ref(own).once('value'));
+  await assertFails(testEnv.unauthenticatedContext().database(dbUrl).ref(own).once('value'));
+});
+
 let testEnv;
 let dbUrl;
 

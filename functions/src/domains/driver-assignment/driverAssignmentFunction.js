@@ -144,11 +144,12 @@ const assignDriverToTour = onRequestWithResult(
     if (req.method === 'OPTIONS') return res.status(204).send('');
     if (req.method !== 'POST') return reject(res, 405, 'METHOD_NOT_ALLOWED');
 
-    const requestAuth = await verifyRequestAuthUid(req);
+    const requestAuth = await verifyRequestAuthUid(req, { adminAccess: verifyOperationsAdminAccess });
     if (!requestAuth.success) return reject(res, 401, 'INVALID_CREDENTIALS');
 
     const db = admin.database();
     const isAdmin = await verifyOperationsAdminAccess({ authUid: String(requestAuth.uid), db, claims: requestAuth.claims, requireSecondFactor: true });
+    if (requestAuth.portalOnly && !isAdmin) return reject(res, 403, 'NOT_AUTHORIZED');
     const input = parseDriverAssignmentInput(req.body, isAdmin);
     if (!input) return reject(res, 400, 'INVALID_INPUT');
     if (!isAdmin && input.operation !== 'assign') return reject(res, 403, 'NOT_AUTHORIZED');

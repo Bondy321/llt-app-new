@@ -35,7 +35,7 @@ permitted unexpired cached scope and must reverify before privileged network wor
 ## HTTP endpoints
 
 The export inventory is `functions/src/compositionRoot.js`. Ordinary application
-HTTP endpoints use the shared Auth/App Check boundary; production checks revoked
+HTTP endpoints require App Check on mobile. The [internal portal](operations-admin-sign-in.md) uses verified password sign-in, TOTP and current approval on staff routes. Production checks revoked
 and disabled Firebase identities as well as token signature/expiry. Application
 session and role checks remain necessary after transport authentication.
 

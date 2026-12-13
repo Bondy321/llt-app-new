@@ -34,7 +34,7 @@ When enforcement is off, operational notifications fan out to every active, curr
 
 ## Changes
 
-The web-admin Settings screen calls `getDriverLoginPolicy` and `setDriverLoginPolicy`. Both endpoints require production App Check and an authenticated TOTP operations admin; mutation uses optimistic `expectedRevision` comparison.
+The web-admin Settings screen calls `getDriverLoginPolicy` and `setDriverLoginPolicy`. Both endpoints require an authenticated TOTP operations admin. The [internal portal](../operations/operations-admin-sign-in.md) authenticates without web App Check. Mutation uses optimistic `expectedRevision` comparison.
 
 Normal logins do not use a repository-wide mutex. A short admission is created in
 the policy transaction. With enforcement off, unrelated drivers and two UIDs for
