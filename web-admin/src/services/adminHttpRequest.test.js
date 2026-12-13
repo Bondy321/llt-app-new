@@ -1,14 +1,13 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-const f = vi.hoisted(() => ({ auth: { currentUser: null }, appCheck: vi.fn() }));
-vi.mock('../firebase', () => ({ auth: f.auth, getAdminAppCheckToken: f.appCheck }));
+const f = vi.hoisted(() => ({ auth: { currentUser: null } }));
+vi.mock('../firebase', () => ({ auth: f.auth }));
 import { adminHttpRequest } from './adminHttpRequest';
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
-beforeEach(() => { vi.useFakeTimers(); f.auth.currentUser = { uid: 'admin', getIdToken: vi.fn().mockResolvedValue('auth') }; f.appCheck.mockResolvedValue('attestation'); });
+beforeEach(() => { vi.useFakeTimers(); f.auth.currentUser = { uid: 'admin', getIdToken: vi.fn().mockResolvedValue('auth') }; });
 afterEach(() => { vi.useRealTimers(); vi.resetAllMocks(); });
-for (const phase of ['token', 'appCheck', 'fetch', 'body']) it(`bounds admin ${phase} stalls and prevents late dispatch`, async () => {
+for (const phase of ['token', 'fetch', 'body']) it(`bounds admin ${phase} stalls and prevents late dispatch`, async () => {
   const gate = deferred(); const body = { success: true };
   if (phase === 'token') f.auth.currentUser.getIdToken.mockReturnValue(gate.promise);
-  if (phase === 'appCheck') f.appCheck.mockReturnValue(gate.promise);
   const fetchFn = vi.fn(async () => phase === 'fetch' ? gate.promise : { ok: true, json: () => phase === 'body' ? gate.promise : Promise.resolve(body) });
   const pending = adminHttpRequest('https://synthetic.invalid/admin', {}, { fetchFn, timeoutMs: 20 });
   const rejected = expect(pending).rejects.toMatchObject({ code: 'REQUEST_TIMEOUT' });

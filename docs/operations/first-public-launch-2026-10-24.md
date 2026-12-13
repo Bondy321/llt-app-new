@@ -16,7 +16,7 @@ collects runtime provenance, integrated results and the two launch verdicts.
 - Mobile version/runtime **1.1.2**, Expo 55, with RN Firebase app/App Check 27.2.0.
   Both platforms require a new binary. Native iOS uses App Attest with DeviceCheck
   fallback; Android uses Play Integrity. The existing Firebase JS application gets
-  native tokens through its CustomProvider. All ordinary HTTP callers include
+  native tokens through its CustomProvider. Mobile HTTP callers include
   App Check; production Functions fail closed even if an obsolete false flag remains.
 - Current server-issued sessions require a committed installation authority epoch
   and exact session ID. Passenger access uses the version-2 exact UID map and keeps
@@ -107,18 +107,21 @@ Owner preparation, before any enforcement deployment:
    and production signing. Supply `GOOGLE_SERVICES_JSON` / `GOOGLE_SERVICES_PLIST`
    as EAS file values for the correct platform/project. The remote pre-install
    check validates identity and fails if configuration is missing or mismatched.
-2. Configure a reCAPTCHA Enterprise web key and authorised admin domains; supply
-   `VITE_FIREBASE_APPCHECK_SITE_KEY`. Web passenger builds require their matching
-   `EXPO_PUBLIC_APPCHECK_WEB_SITE_KEY`. Do not use debug tokens or fake site keys.
+2. Use the internal [admin sign-in procedure](operations-admin-sign-in.md).
+   Only the two LLT Hosting origins are eligible for password and TOTP access
+   to staff endpoints without App Check. Keep shared Firebase product enforcement
+   off while internal admin uses direct database access. Passenger web builds
+   still require their own `EXPO_PUBLIC_APPCHECK_WEB_SITE_KEY`.
 3. Enable Firebase Authentication with Identity Platform TOTP MFA support, verify
    admin email, enrol authenticator, then sign in with the second factor. Test a
    recovery path under the account owner's control before enforcing the rules.
    Enrolment alone does not put the second-factor claim into an existing session.
-4. Verify actual production-provider tokens from **both intended binaries** and
-   the admin origin, through a protected HTTP endpoint and RTDB request. Invalid,
-   expired and missing tokens must be rejected. Do not log token values.
+4. Verify actual production-provider tokens from **both intended binaries**
+   through a protected HTTP endpoint and RTDB request. Confirm the mobile HTTP
+   endpoints reject missing, expired and invalid tokens. Check portal MFA, current
+   approval and revocation separately. Do not log token values.
 
-Normal admin build fails without the real key. CI uses explicit
+Normal admin builds validate the LLT Firebase project and web registration. CI uses explicit
 `npm --prefix web-admin run build -- --mode verification`, writing only
 `verification-dist`; it is compilation evidence, not a deployable accepted admin.
 

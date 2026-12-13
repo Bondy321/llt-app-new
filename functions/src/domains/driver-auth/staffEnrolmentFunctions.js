@@ -10,7 +10,7 @@ const { checkDistributedRequestLimit } = require('../../infrastructure/rate-limi
 const { issueStaffEnrolment, revokeStaffEnrolment } = require('./staffEnrolment');
 
 const authorizeStaffAdministration = async ({ req, db, nowMs = Date.now() }) => {
-  const auth = await verifyRequestAuthUid(req);
+  const auth = await verifyRequestAuthUid(req, { adminAccess: verifyOperationsAdminAccess });
   if (!auth.success) return { allowed: false, status: 401, reason: 'NOT_AUTHENTICATED' };
   if (!(await verifyOperationsAdminAccess({ db, authUid: auth.uid }))) {
     return { allowed: false, status: 403, reason: 'NOT_AUTHORIZED' };

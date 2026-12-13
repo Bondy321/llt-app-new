@@ -99,7 +99,7 @@ const authorizeAdminMutation = async ({ req, res, rateLimit }) => {
   if (req.method !== 'POST') {
     return { allowed: false, response: res.status(405).json({ success: false, reason: 'METHOD_NOT_ALLOWED' }) };
   }
-  const requestAuth = await verifyRequestAuthUid(req);
+  const requestAuth = await verifyRequestAuthUid(req, { adminAccess: verifyOperationsAdminAccess });
   if (!requestAuth.success) {
     return { allowed: false, response: res.status(401).json({ success: false, reason: 'INVALID_CREDENTIALS' }) };
   }

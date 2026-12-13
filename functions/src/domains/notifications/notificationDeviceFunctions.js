@@ -346,15 +346,16 @@ const updateNotificationDevice = async ({ db = admin.database(), authUid, input,
   }
 };
 
-/** @param {any} req @param {any} res */
-const requirePostAuth = async (req, res) => {
+/** @param {any} req @param {any} res @param {boolean} [allowAdmin] */
+const requirePostAuth = async (req, res, allowAdmin = false) => {
   if (req.method !== 'POST') {
     res.status(405).json({ success: false, reason: 'METHOD_NOT_ALLOWED' });
     return null;
   }
-  const auth = await verifyRequestAuthUid(req);
+  const auth = await verifyRequestAuthUid(req, allowAdmin ? { adminAccess: verifyOperationsAdminAccess } : {});
   if (!auth.success) {
-    res.status(401).json({ success: false, reason: 'INVALID_CREDENTIALS' });
+    if (auth.reason === 'ADMIN_MFA_REQUIRED') res.status(403).json({ success: false, reason: 'NOT_AUTHORIZED' });
+    else res.status(401).json({ success: false, reason: 'INVALID_CREDENTIALS' });
     return null;
   }
   return auth;
@@ -419,11 +420,12 @@ const getMarketingNotificationDetail = onRequest({ region: 'europe-west1', maxIn
   res.status(result.status).json(result.body);
 });
 
-/** @param {{ db?: any, authUid: string, tourId: string, eventId: string, claims?: any }} options */
-const readSafetyAlertDetail = async ({ db = admin.database(), authUid, tourId, eventId, claims }) => {
+/** @param {{ db?: any, authUid: string, tourId: string, eventId: string, claims?: any, portalOnly?: boolean }} options */
+const readSafetyAlertDetail = async ({ db = admin.database(), authUid, tourId, eventId, claims, portalOnly = false }) => {
   if (!isValidFirebaseKey(tourId) || !isValidFirebaseKey(eventId)) return { status: 400, body: { success: false, reason: 'INVALID_INPUT' } };
   const profile = (await db.ref(`users/${authUid}`).once('value')).val() || {};
   const adminAllowed = await verifyOperationsAdminAccess({ db, authUid, claims, requireSecondFactor: true });
+  if (portalOnly && !adminAllowed) return { status: 403, body: { success: false, reason: 'NOT_AUTHORIZED' } };
   const authority = adminAllowed ? { allowed: true } : await resolveOperationalAuthority(db, authUid, profile, tourId);
   if (!authority.allowed || (!adminAllowed && authority.role !== 'driver')) {
     return { status: 403, body: { success: false, reason: 'NOT_AUTHORIZED' } };
@@ -450,11 +452,11 @@ const readSafetyAlertDetail = async ({ db = admin.database(), authUid, tourId, e
   };
 };
 
-/** @param {{ db?: any, authUid: string, tourId: string, eventId: string, action: string, notes?: string | null, nowMs?: number, claims?: any }} options */
+/** @param {{ db?: any, authUid: string, tourId: string, eventId: string, action: string, notes?: string | null, nowMs?: number, claims?: any, portalOnly?: boolean }} options */
 const updateSafetyAlertStatus = async ({
-  db = admin.database(), authUid, tourId, eventId, action, notes = null, nowMs = Date.now(), claims,
+  db = admin.database(), authUid, tourId, eventId, action, notes = null, nowMs = Date.now(), claims, portalOnly = false,
 }) => {
-  const access = await readSafetyAlertDetail({ db, authUid, tourId, eventId, claims });
+  const access = await readSafetyAlertDetail({ db, authUid, tourId, eventId, claims, portalOnly });
   if (access.status !== 200) return access;
   const transition = await transitionSafetyAlertStatus({
     db, tourId, eventId, action, notes: optionalString(notes, 500), actorAuthUid: authUid, nowMs,
@@ -462,17 +464,17 @@ const updateSafetyAlertStatus = async ({
   if (transition.status !== 200) {
     return { status: transition.status, body: { success: false, reason: transition.reason } };
   }
-  return readSafetyAlertDetail({ db, authUid, tourId, eventId, claims });
+  return readSafetyAlertDetail({ db, authUid, tourId, eventId, claims, portalOnly });
 };
 
 const getSafetyAlertDetail = onRequest({ region: 'europe-west1', maxInstances: 20, cors: false }, async (req, res) => {
   if (!applyAuthenticatedCors(req, res)) return res.status(403).json({ success: false, reason: 'ORIGIN_NOT_ALLOWED' });
   if (req.method === 'OPTIONS') return res.status(204).send('');
-  const requestAuth = await requirePostAuth(req, res);
+  const requestAuth = await requirePostAuth(req, res, true);
   if (!requestAuth) return;
   const authUid = requestAuth.uid;
   const input = {
-    authUid, claims: requestAuth.claims,
+    authUid, claims: requestAuth.claims, portalOnly: requestAuth.portalOnly,
     tourId: optionalString(req.body?.tourId, 160) || '',
     eventId: optionalString(req.body?.eventId, 160) || '',
     notes: optionalString(req.body?.notes, 500),

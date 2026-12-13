@@ -24,6 +24,7 @@
     "@tabler/icons-react": "^3.57.0",
     "firebase": "^12.19.0",
     "leaflet": "1.9.4",
+    "qrcode.react": "4.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7"

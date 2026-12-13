@@ -114,7 +114,7 @@ const revokeAppSession = onRequestWithResult(
     if (!applyAuthenticatedCors(req, res)) return res.status(403).json({ success: false, reason: 'ORIGIN_NOT_ALLOWED' });
     if (req.method === 'OPTIONS') return res.status(204).send('');
     if (req.method !== 'POST') return res.status(405).json({ success: false, reason: 'METHOD_NOT_ALLOWED' });
-    const requestAuth = await verifyRequestAuthUid(req);
+    const requestAuth = await verifyRequestAuthUid(req, { adminAccess: verifyOperationsAdminAccess });
     if (!requestAuth.success) return res.status(401).json({ success: false, reason: 'NOT_AUTHENTICATED' });
     const db = admin.database();
     if (!(await verifyOperationsAdminAccess({ authUid: String(requestAuth.uid), db, claims: requestAuth.claims, requireSecondFactor: true }))) {

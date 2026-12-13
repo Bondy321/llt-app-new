@@ -44,9 +44,9 @@ The launch evidence report must record final full-gate results and device/build 
 
 ## Admin build and authenticator prerequisites
 
-Deployable `web-admin` builds require `VITE_FIREBASE_APPCHECK_SITE_KEY` from the real registered reCAPTCHA Enterprise App Check provider. Key shape validation cannot prove provider registration or domain authorization; those external settings must be verified before release. No placeholder key or fake provider is supplied. `npm run build -- --mode verification` compiles to `verification-dist` only and must never be deployed; ordinary `npm run build` fails before bundling when the key is missing.
+Deployable admin builds require the LLT web registration and database. Follow the [internal sign-in procedure](operations-admin-sign-in.md). CI compiles verification mode into a separate directory that must never be deployed.
 
-Admin enrollment requires verified email, recent password reauthentication, a six-digit TOTP and the same auth user throughout. Privileged server endpoints and rules require the current TOTP sign-in claim; merely enrolling a factor does not satisfy this. Headers bind ID and App Check tokens to the current auth user and fail if the provider stalls or rejects.
+Admin enrollment requires verified email, recent password reauthentication, a six-digit TOTP and the same auth user throughout. Privileged server endpoints and rules require the current TOTP sign-in claim; merely enrolling a factor does not satisfy this. Admin HTTP requests bind the ID token to the current auth user and stop if the provider stalls or rejects.
 
 ## Supported first-launch passenger surface
 
@@ -104,7 +104,7 @@ The mounted `DriversManager.test.jsx` staff-enrolment tests mock the checked adm
 Remaining owner conditions for the mobile launch are finite:
 
 1. Use the delivered candidate's successful exact-commit checks and audits; recheck them if selecting a different revision for publication.
-2. Configure and verify real iOS/Android Firebase App Check identities, EAS platform files, Android signing/Play Integrity and admin reCAPTCHA Enterprise/TOTP access; complete current store-account requirements.
+2. Configure and verify real iOS/Android Firebase App Check identities, EAS platform files, Android signing/Play Integrity and admin TOTP access; complete current store-account requirements.
 3. Deploy the reviewed matching backend/rules/admin/importer release and confirm production tokens are accepted while invalid/missing tokens are rejected. Keep global Command Centre disabled and passenger snapshots enabled.
 4. Complete the authorized disposable GCS generation-precondition check; emulator byte-cleanup evidence does not establish that provider race.
 5. Build both 1.1.2 binaries and complete the existing exact-binary phone matrix: two-phone passenger access/logout, staff enrolment/revocation, cold offline/reconnect/process death, locked-screen tracking and Stop/reassignment, media/older notification targets, and real-content deletion recovery.

@@ -83,6 +83,11 @@ function LoginPage() {
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    if (loading) return;
+    if (mfaResolver && !/^\d{6}$/.test(mfaCode)) {
+      notifications.show({ title: 'Check your code', message: 'Enter six digits from your authenticator.', color: 'red' });
+      return;
+    }
     if (!mfaResolver && (!email || !password)) {
       notifications.show({
         title: 'Missing Information',
@@ -115,11 +120,17 @@ function LoginPage() {
         setPassword('');
         return;
       }
-      loginTimer.failure(err, {
+      loginTimer.failure({ code: err.code, message: 'Sign-in failed' }, {
         email: maskDebugEmail(email),
       });
       let message = 'Login failed. Please try again.';
-      if (err.code === 'auth/invalid-credential') {
+      if (mfaResolver) setMfaCode('');
+      if (mfaResolver && ['auth/invalid-verification-code', 'auth/invalid-credential'].includes(err.code)) {
+        message = 'Check the latest six-digit code in your authenticator and try again.';
+      } else if (mfaResolver && ['auth/invalid-multi-factor-session', 'auth/session-expired', 'auth/multi-factor-info-not-found'].includes(err.code)) {
+        setMfaResolver(null);
+        message = 'Your sign-in expired. Enter your password again.';
+      } else if (err.code === 'auth/invalid-credential') {
         message = 'Invalid email or password. Please check your credentials.';
       } else if (err.code === 'auth/too-many-requests') {
         message = 'Too many failed attempts. Please try again later.';
@@ -233,6 +244,11 @@ function LoginPage() {
                 required={!mfaResolver}
                 disabled={Boolean(mfaResolver)}
               />
+              {mfaResolver && (
+                <TextInput label="Authenticator code" description="Enter the current six-digit code for LLT."
+                  value={mfaCode} onChange={event => setMfaCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                  inputMode="numeric" autoComplete="one-time-code" disabled={loading} required />
+              )}
               <Button
                 type="submit"
                 fullWidth
@@ -244,8 +260,7 @@ function LoginPage() {
                 {mfaResolver ? 'Verify authenticator' : 'Sign In'}
               </Button>
               {mfaResolver && <>
-                <TextInput label="Authenticator code" value={mfaCode} onChange={event => setMfaCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={6} required />
-                <Button variant="subtle" onClick={() => { setMfaResolver(null); setMfaCode(''); setPassword(''); }}>Start again</Button>
+                <Button type="button" disabled={loading} variant="subtle" onClick={() => { setMfaResolver(null); setMfaCode(''); setPassword(''); }}>Start again</Button>
               </>}
             </Stack>
           </form>
@@ -457,7 +472,7 @@ function App() {
     let generation = 0;
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       const attempt = ++generation;
-      const current = () => active && generation === attempt && auth.currentUser?.uid === user?.uid;
+      const current = () => active && generation === attempt && auth.currentUser === user;
       setSecondFactorVerified(false);
       logFirebaseDebug('auth:state-listener:changed', {
         user: summarizeAuthUser(user),
@@ -533,7 +548,7 @@ function App() {
   }
 
   // Show main app
-  if (!secondFactorVerified) return <AdminMfaSetup />;
+  if (!secondFactorVerified) return <AdminMfaSetup key={user.uid} user={user} />;
   return <AppLayout user={user} />;
 }
 

@@ -41,7 +41,7 @@ const requireAdminRequest = async (req, res) => {
     res.status(405).json({ success: false, reason: 'METHOD_NOT_ALLOWED' });
     return null;
   }
-  const auth = await verifyRequestAuthUid(req);
+  const auth = await verifyRequestAuthUid(req, { adminAccess: verifyOperationsAdminAccess });
   if (!auth.success || !(await verifyOperationsAdminAccess({ authUid: auth.uid, claims: auth.claims, requireSecondFactor: true }))) {
     res.status(401).json({ success: false, reason: 'INVALID_CREDENTIALS' });
     return null;
