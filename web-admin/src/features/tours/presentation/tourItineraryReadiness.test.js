@@ -45,6 +45,18 @@ describe('tour itinerary readiness', () => {
     expect(readiness.label).toContain('source unverified');
   });
 
+  it('distinguishes deferred letters from missing sources and flags retained older details', () => {
+    const itinerarySource = { schemaVersion: 1, status: 'pending_generation', reportDate: '2026-12-13' };
+    const pending = getTourItineraryReadiness({ itinerarySource });
+    expect(pending.label).toBe('Itinerary pending');
+    expect(pending.detail).toContain('2026-12-13');
+    render(createElement(MantineProvider, null, createElement(TourItineraryReadiness, {
+      showDetail: true, tour: { itinerarySource, itinerary: { days: [{ content: 'Museum visit' }] } },
+    })));
+    expect(screen.getByText('Itinerary update pending')).toBeInTheDocument();
+    expect(screen.getByText(/previous version is still available/)).toBeInTheDocument();
+  });
+
   it('reports inconsistent ready metadata when the customer itinerary is empty', () => {
     const readiness = getTourItineraryReadiness({
       itinerarySource: { schemaVersion: 1, status: 'ready', reportDate: '2026-10-10' },

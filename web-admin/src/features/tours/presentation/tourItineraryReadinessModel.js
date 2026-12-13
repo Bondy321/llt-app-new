@@ -1,5 +1,5 @@
 const LEGACY_ITINERARY_PLACEHOLDER = 'itinerary coming soon!';
-const SOURCE_STATUSES = new Set(['ready', 'missing_source', 'operator_preserved']);
+const SOURCE_STATUSES = new Set(['ready', 'missing_source', 'operator_preserved', 'pending_generation']);
 
 const cleanText = (value) => (typeof value === 'string' ? value.trim() : '');
 const isLegacyPlaceholder = (value) => cleanText(value).toLowerCase() === LEGACY_ITINERARY_PLACEHOLDER;
@@ -39,6 +39,17 @@ export const getTourItineraryReadiness = (tour = {}) => {
   const reportDate = formatReportDate(source?.reportDate);
   const hasDetails = hasSubstantiveCustomerItinerary(tour?.itinerary);
 
+  if (sourceStatus === 'pending_generation') {
+    const received = reportDate ? ` on ${reportDate}` : '';
+    return {
+      state: 'pending_generation',
+      color: 'orange',
+      label: hasDetails ? 'Itinerary update pending' : 'Itinerary pending',
+      detail: `Source received${received}. A later import will prepare the passenger itinerary. ${hasDetails
+        ? 'The previous version is still available. Check it before advising passengers.'
+        : 'No detailed passenger itinerary is available yet.'}`,
+    };
+  }
   if (sourceStatus === 'ready') {
     return hasDetails
       ? { state: 'source_available', color: 'green', label: 'Itinerary source available', detail: `Detailed source text was available${reportDate ? ` in the ${reportDate} report` : ''}.` }
