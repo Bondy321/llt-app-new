@@ -1271,6 +1271,7 @@ Production EAS versioning:
 
 - `eas.json` uses remote EAS app version management with `build.production.autoIncrement: true`.
 - Production binary workflows must verify EAS remote version state before building; do not publish a store/TestFlight build if the remote counter cannot be read.
+- For iOS, keep the production environment secret `LLT_IOS_FIREBASE_PLIST_BASE64` in GitHub and the project-scoped production file `GOOGLE_SERVICES_PLIST` in EAS in sync. Expo reads the plist on both the dispatch runner and the Mac. See [iPhone App Check](docs/operations/iphone-app-check.md). Keep the plist out of version control.
 - Local `app.config.js` build numbers remain as the current native baseline for config inspection and first-time remote initialization, but production builds should let EAS increment the remote values.
 - Current iOS submit profile stores only non-secret bundle metadata in `eas.json`; GitHub Actions injects App Store Connect IDs/API key material at runtime.
 - Production config runs `plugins/withProductionReleaseCleanup.js` to remove Expo Dev Launcher local-network iOS metadata and Android overlay permission from store/TestFlight native config.

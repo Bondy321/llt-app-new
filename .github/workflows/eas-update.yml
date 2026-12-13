@@ -178,6 +178,11 @@ jobs:
       - name: Verify pinned release CLIs
         run: node scripts/release/checkCliVersions.js --check-eas
 
+      - name: Validate and stage iOS Firebase configuration for Expo
+        env:
+          LLT_IOS_FIREBASE_PLIST_BASE64: ${{ secrets.LLT_IOS_FIREBASE_PLIST_BASE64 }}
+        run: node scripts/release/prepareIosFirebase.js
+
       - name: Sync EAS production environment
         run: npm run sync:eas-env:production -- --platform=ios
 
