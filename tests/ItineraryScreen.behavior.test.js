@@ -161,10 +161,10 @@ const renderScreen = async ({ isDriver = false, passengerTrip = null } = {}) => 
   return renderer;
 };
 
-test('a network failure keeps the saved itinerary visible and offers an explicit retry', async () => {
+test('a driver network failure keeps the saved itinerary visible and offers an explicit retry', async () => {
   networkMode = 'failure';
   cachedItinerary = baseItinerary;
-  const renderer = await renderScreen();
+  const renderer = await renderScreen({ isDriver: true });
   const text = allText(renderer.root);
 
   assert.ok(text.includes('Saved itinerary'));
@@ -277,8 +277,10 @@ test('passenger can preview the first day before departure and see the current d
     tourData, nowMs: new Date(2026, 7, day, 12).getTime(), onNudge: () => { opened++; },
   });
   let renderer;
-  await act(async () => { renderer = TestRenderer.create(render(19)); });
+  await act(async () => { renderer = TestRenderer.create(render(16)); });
   try {
+    assert.equal(renderer.toJSON(), null);
+    await act(async () => renderer.update(render(19)));
     assert.ok(allText(renderer.root).includes('You depart tomorrow'));
     assert.ok(allText(renderer.root).includes('09:00 Visit Blair-Atholl'));
     assert.ok(allText(renderer.root).includes('12:00 Lunch'));

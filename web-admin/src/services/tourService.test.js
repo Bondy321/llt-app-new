@@ -119,6 +119,8 @@ describe('tour identity invariants', () => {
       driverLocationProjectionRevision: 99,
       driverLocationProjectionEpoch: 'forged',
       'driverLocationProjectionRevision/forged': 99,
+      itineraryRelease: { decision: 'approved' },
+      'itineraryRelease/decision': 'approved',
     });
 
     expect(result.id).toBe('5112D_8');
@@ -129,7 +131,8 @@ describe('tour identity invariants', () => {
     const sentValues = postAdminActionMock.mock.calls[0][1].values;
     expect(runTransactionMock).not.toHaveBeenCalled();
     for (const reservedField of ['driverName', 'driverPhone', 'driverId', 'driverAssignmentRevision', 'driverLocationProjectionRevision', 'driverLocationProjectionEpoch',
-      'sourceLifecycle', 'sourceLifecycle/managedDisable', 'rosterSync', 'itinerarySource', 'manualPassengerCount']) {
+      'sourceLifecycle', 'sourceLifecycle/managedDisable', 'rosterSync', 'itinerarySource', 'itineraryRelease',
+      'itineraryRelease/decision', 'manualPassengerCount']) {
       expect(result.tour).not.toHaveProperty(reservedField);
       expect(sentValues).not.toHaveProperty(reservedField);
     }
@@ -259,7 +262,7 @@ describe('tour identity invariants', () => {
 
     for (const reservedField of ['driverName', 'driverPhone', 'driverId', 'driverAssignmentRevision',
       'driverLocationProjectionRevision', 'driverLocationProjectionEpoch', 'driverLocationProjectionRevision/forged',
-      'driverLocationProjectionEpoch/forged', 'manualPassengerCount']) {
+      'driverLocationProjectionEpoch/forged', 'itineraryRelease', 'itineraryRelease/decision', 'manualPassengerCount']) {
       await expect(updateTour('5112D_8', { [reservedField]: 'forged' }))
         .rejects.toThrow(/server-owned/i);
     }
@@ -329,7 +332,9 @@ describe('tour identity invariants', () => {
         name: 'Original Tour',
         tourCode: 'TA 1',
         startDate: '01/09/2026',
-        itinerary: { title: 'Plan', days: [{ day: 1 }] },
+        itinerary: { title: 'Plan', days: [{ day: 1 }], updatedAt: 123456, updatedBy: 'D-TEST', revision: 7 },
+        itineraryRelease: { mode: 'approved' },
+        itineraryMetadata: { driverSourceHash: 'original' },
         participants: { user_1: true },
         safetyAlerts: { alert_1: { status: 'pending' } },
         liveTracking: { user_1: { isSharing: true } },
@@ -346,6 +351,8 @@ describe('tour identity invariants', () => {
     const result = await duplicateTour('TOUR_A');
 
     expect(result.tour.itinerary).toEqual({ title: 'Plan', days: [{ day: 1 }] });
+    expect(result.tour).not.toHaveProperty('itineraryRelease');
+    expect(result.tour).not.toHaveProperty('itineraryMetadata');
     expect(result.tour.endDate).toBe('01/09/2026');
     expect(result.tour).not.toHaveProperty('participants');
     expect(result.tour).not.toHaveProperty('safetyAlerts');

@@ -4,6 +4,7 @@ const React = require('react');
 const TestRenderer = require('react-test-renderer');
 const { act } = TestRenderer;
 const nativeMocks = require('./helpers/passengerTripNativeMocks');
+const { visibleTourNotices } = require('../services/passenger-trip/itineraryRelease');
 
 require('@babel/register')({
   extensions: ['.js', '.jsx'],
@@ -162,8 +163,72 @@ test('passenger itinerary uses shared state and refresh without legacy reads, li
     },
   };
   await act(async () => renderer.update(React.createElement(ItineraryScreen, { ...screenProps, passengerTrip: withdrawnTrip })));
-  assert.ok(allText(renderer.root).includes('No published itinerary'));
+  assert.ok(allText(renderer.root).includes('We’re finalising your itinerary'));
   assert.equal(allText(renderer.root).includes('09:15 Revised departure'), false);
 
   await act(async () => renderer.unmount());
+});
+
+test('countdown protects an old agenda and direct itinerary entry without hiding booking details', async () => {
+  const { ItineraryScreen, TourHomeScreen } = nativeMocks.loadScreens();
+  const beforeMidnight = Date.parse('2026-09-06T22:59:59Z');
+  const early = { ...passengerTrip, nowMs: beforeMidnight };
+  const screen = (trip, isConnected = true, name = tourData.name, startDate = tourData.startDate) =>
+    React.createElement(ItineraryScreen, { passengerTrip: trip, tourId: tourData.id,
+      onBack() {}, startDate, tourName: name, isConnected });
+  let home; let full;
+  await act(async () => {
+    home = TestRenderer.create(React.createElement(TourHomeScreen, {
+      passengerTrip: early, bookingData, tourData, onNavigate() {}, onLogout() {},
+    }));
+    full = TestRenderer.create(screen(early));
+  });
+  const text = () => allText(full.root).join(' ');
+  try {
+    const homeText = allText(home.root).join(' ');
+    assert.match(homeText, /BOOK-ONE/);
+    assert.match(homeText, /George Square/);
+    assert.match(homeText, /From 7 Sept?/);
+    assert.doesNotMatch(homeText, /Depart for Luss/);
+    assert.match(text(), /1 day until your itinerary/);
+    assert.match(text(), /Monday,? 7 September 2026/);
+    assert.match(text(), /Thursday,? 10 September 2026/);
+    assert.doesNotMatch(text(), /Depart for Luss|No published itinerary/);
+    assert.equal(full.root.findAllByProps({ accessibilityLabel: 'Search itinerary' }).length, 0);
+    await act(async () => full.update(screen(null, false, tourData.name, 'not-a-date')));
+    assert.match(text(), /You’re offline/);
+    assert.equal(calls.itineraryFetch, 0);
+    assert.equal(calls.itineraryListener, 0);
+    const missing = { ...early, nowMs: beforeMidnight + 1000, parts: { itinerary: { status: 'checked', data: null } } };
+    await act(async () => full.update(screen(missing, false)));
+    assert.match(text(), /You’re offline/);
+    await act(async () => full.update(screen(missing)));
+    assert.match(text(), /finalising/);
+    const check = full.root.find(node => node.type === 'TouchableOpacity' && allText(node).includes('Check again'));
+    await act(async () => check.props.onPress());
+    assert.deepEqual(calls.refresh.at(-1), ['manual', ['tour', 'itinerary']]);
+    await act(async () => full.update(screen(missing, true, 'Mystery Day Trip')));
+    assert.match(text(), /surprise/);
+    assert.doesNotMatch(text(), /finalising/);
+    await act(async () => full.update(screen(passengerTrip)));
+    assert.match(text(), /Depart for Luss/);
+    await act(async () => full.update(screen(early)));
+    assert.doesNotMatch(text(), /Depart for Luss/);
+  } finally {
+    await act(async () => { full.unmount(); home.unmount(); });
+  }
+});
+
+test('historical itinerary notices never return on a passenger cache read, date change or withdrawal', () => {
+  const update = { screen: 'Itinerary', tourId: tourData.id, type: 'itinerary',
+    sourceId: 'release_v1_1234abcd-fc79-4db2-b9cc-16d893aabbcc', createdAtMs: nowMs };
+  const chat = { screen: 'Chat', tourId: tourData.id };
+  const items = [update, chat, { ...update, sourceId: 'legacy' }, { ...update, createdAtMs: nowMs - 4 * 86400000 },
+    { screen: 'DriverTourPack' }];
+  const visible = (trip) => visibleTourNotices(items, false, trip, tourData.id);
+  assert.deepEqual(visible(passengerTrip), [update, chat]);
+  assert.deepEqual(visible(null), [chat]);
+  assert.deepEqual(visible({ ...passengerTrip, nowMs: nowMs - 4 * 86400000 }), [chat]);
+  assert.deepEqual(visible({ ...passengerTrip, parts: { ...passengerTrip.parts, itinerary: { data: null } } }), [chat]);
+  assert.deepEqual(visibleTourNotices(items, true, null, tourData.id), items);
 });

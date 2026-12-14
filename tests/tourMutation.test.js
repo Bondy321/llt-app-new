@@ -10,6 +10,7 @@ const existing = { name: 'Synthetic tour', tourCode: 'A', startDate: '01/11/2026
 test('editing a name preserves imported shapes and recomputes strict date indexes', () => {
   const changes = validateTourMutation({ tourId: 'A', existing, values: { name: 'Updated' } });
   assert.deepEqual(changes, { name: 'Updated', startDate: '01/11/2026', endDate: '02/11/2026',
+    startDateISO: '2026-11-01', endDateISO: '2026-11-02',
     startDateEpochMs: Date.UTC(2026, 10, 1), endDateEpochMs: Date.UTC(2026, 10, 2) });
   assert.equal(existing.pickupPoints[0].importedStopCode, 'SOURCE');
 });

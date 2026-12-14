@@ -45,7 +45,7 @@ export const getTripPartPresentation = (part, nowMs) => {
   };
 };
 
-export default function TripDataStatus({ parts, nowMs, refreshNotice = '' }) {
+export default function TripDataStatus({ parts, nowMs, refreshNotice = '', itineraryAccess }) {
   const items = [
     ['booking', 'Booking'],
     ['tour', 'Tour'],
@@ -54,7 +54,9 @@ export default function TripDataStatus({ parts, nowMs, refreshNotice = '' }) {
   return (
     <View style={styles.container} accessibilityRole="summary">
       {items.map(([key, label]) => {
-        const presentation = getTripPartPresentation(parts?.[key], nowMs);
+        const presentation = key === 'itinerary' && itineraryAccess && itineraryAccess.status !== 'available'
+          ? { icon: 'calendar-clock-outline', text: itineraryAccess.label, tone: COLORS.primary }
+          : getTripPartPresentation(parts?.[key], nowMs);
         return (
           <View key={key} style={styles.item}>
             <MaterialCommunityIcons name={presentation.icon} size={15} color={presentation.tone} />

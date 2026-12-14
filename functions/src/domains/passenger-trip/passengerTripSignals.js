@@ -88,7 +88,7 @@ const handlePassengerTripBookingSignal = async ({ event, db = admin.database() }
   return { incremented: true };
 };
 
-const handlePassengerTripTourSignal = async ({ event, part, db = admin.database() }) => {
+const handlePassengerTripTourSignal = async ({ event, part, db = admin.database(), releaseInput = false }) => {
   const tourId = event.params?.tourId;
   if (!isValidFirebaseKey(tourId) || (part !== 'tour' && part !== 'itinerary')) return null;
   const tourExists = (await db.ref(`tours/${tourId}/tourCode`).once('value')).exists();
@@ -98,7 +98,7 @@ const handlePassengerTripTourSignal = async ({ event, part, db = admin.database(
   }
   const before = event.data?.before?.val?.();
   const after = event.data?.after?.val?.();
-  const meaningful = part === 'itinerary'
+  const meaningful = part === 'itinerary' && !releaseInput
     ? !stableEqual(buildPassengerSafeItinerary(before), buildPassengerSafeItinerary(after))
     : !stableEqual(before, after);
   if (!meaningful) return null;
@@ -110,7 +110,9 @@ const handlePassengerTripTourSignal = async ({ event, part, db = admin.database(
   return { incremented: true, part };
 };
 
-const createPassengerTripSignalFunctions = ({ onValueWrittenFn = onValueWritten, dbFactory = () => admin.database() } = {}) => {
+const createPassengerTripSignalFunctions = ({
+  onValueWrittenFn = onValueWritten, dbFactory = () => admin.database(), reconcileItinerary = null,
+} = {}) => {
   const register = (ref, handler) => /** @type {any} */ (onValueWrittenFn)(
     { ...signalOptions, ref },
     (event) => handler({ event, db: dbFactory() }),
@@ -122,14 +124,17 @@ const createPassengerTripSignalFunctions = ({ onValueWrittenFn = onValueWritten,
     )),
   };
   Object.entries(TOUR_SIGNAL_FIELDS).forEach(([suffix, field]) => {
-    functions[`projectPassengerTripTour${suffix}`] = register(`/tours/{tourId}/${field}`, (input) => (
-      handlePassengerTripTourSignal({ ...input, part: 'tour' })
-    ));
+    functions[`projectPassengerTripTour${suffix}`] = register(`/tours/{tourId}/${field}`, async (input) => {
+      const result = await handlePassengerTripTourSignal({ ...input, part: 'tour' });
+      if (result?.incremented && reconcileItinerary
+        && ['name', 'tourCode', 'startDate', 'endDate', 'duration', 'isActive'].includes(field)) {
+        await reconcileItinerary({ db: input.db, tourId: input.event.params.tourId });
+      }
+      return result;
+    });
   });
   return functions;
 };
-
-const passengerTripSignalFunctions = createPassengerTripSignalFunctions();
 
 module.exports = {
   SIGNAL_ROOT,
@@ -143,5 +148,4 @@ module.exports = {
   nextCounter,
   signalOptions,
   stableEqual,
-  ...passengerTripSignalFunctions,
 };

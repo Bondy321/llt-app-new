@@ -215,13 +215,12 @@ export default function AppShell() {
     onInvalidSession: () => handlePassengerTripSessionInvalid({ appSession, purgeLocalSession, appSessionService, setLogoutStatus }),
   });
   const displayBooking = passengerTrip?.parts.booking?.data || bookingData;
-  const hasPassengerTrip = Boolean(passengerTrip);
   const tripTourData = passengerTrip?.parts.tour?.data;
   const tripItineraryData = passengerTrip?.parts.itinerary?.data;
-  const displayTour = useMemo(() => hasPassengerTrip ? {
+  const displayTour = useMemo(() => !isDriverSession && (tripTourData || tourData) ? {
     ...(tripTourData || tourData),
-    itinerary: tripItineraryData === undefined ? tourData?.itinerary : tripItineraryData,
-  } : tourData, [tripTourData, tripItineraryData, hasPassengerTrip, tourData]);
+    itinerary: tripItineraryData ?? null,
+  } : tourData, [tripTourData, tripItineraryData, isDriverSession, tourData]);
   const driverTourPackActions = useDriverTourPackActions({ pack: driverTourPackState.pack, driverId: bookingData?.id, authUid: user?.uid, isConnected });
   const insets = useSafeAreaInsets();
 

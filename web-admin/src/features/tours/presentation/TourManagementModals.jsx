@@ -29,7 +29,9 @@
 
 import { useState } from 'react';
 import { notifications } from '@mantine/notifications';
-import { Text, Title, Group, Button, Stack, Badge, ActionIcon, Tooltip, Modal, Paper, ThemeIcon, Avatar, SimpleGrid, Alert, Timeline, CopyButton, Code, Accordion } from '@mantine/core';
+import { Text, Title, Group, Button, Stack, Badge, ActionIcon, Tooltip, Modal, Paper, ThemeIcon, Avatar, SimpleGrid, Alert, Timeline, CopyButton, Code } from '@mantine/core';
+import { Link } from 'react-router-dom';
+import PassengerItineraryPreview from './PassengerItineraryPreview';
 import { IconMap, IconPhone, IconUsers, IconMapPin, IconTrash, IconCopy, IconAlertCircle, IconCalendarEvent } from '@tabler/icons-react';
 import { deleteTour } from '../../../services/tourService';
 import { formatDateForDisplay } from '../../../utils/dateUtils';
@@ -103,10 +105,6 @@ export function TourDetailsModal({
   if (!tour) return null;
   const isAssigned = tour.driverName && tour.driverName !== 'TBA';
   const pickupPoints = tour.pickupPoints || [];
-  const itinerary = tour.itinerary || {
-    title: '',
-    days: []
-  };
   return <Modal opened={opened} onClose={onClose} title={<Group gap="xs">
           <ThemeIcon color="brand" variant="light" size="md">
             <IconMap size={16} />
@@ -198,36 +196,13 @@ export function TourDetailsModal({
 
         {/* Itinerary */}
         <Paper p="md" radius="md" withBorder>
-          <Text fw={500} mb="xs">Itinerary readiness</Text>
+          <Text fw={500} mb="xs">Itinerary source</Text>
           <TourItineraryReadiness tour={tour} showDetail />
+          <Button mt="sm" size="xs" variant="light" component={Link} to={`/itineraries?q=${encodeURIComponent(tourId)}`}>
+            Check passenger release
+          </Button>
         </Paper>
-        {itinerary.days && itinerary.days.length > 0 && <Paper p="md" radius="md" withBorder>
-            <Text fw={500} mb="sm">Itinerary: {itinerary.title || tour.name}</Text>
-            <Accordion variant="separated">
-              {itinerary.days.map((day, dayIndex) => <Accordion.Item key={dayIndex} value={`day-${day.day || dayIndex + 1}`}>
-                  <Accordion.Control>
-                    <Group gap="xs">
-                      <Badge size="sm" variant="light">Day {day.day || dayIndex + 1}</Badge>
-                      <Text size="sm">{day.title || `Day ${day.day || dayIndex + 1} Activities`}</Text>
-                    </Group>
-                  </Accordion.Control>
-                  <Accordion.Panel>
-                    <Stack gap="xs">
-                      {(day.activities || []).map((activity, actIndex) => <Group key={actIndex} gap="xs" align="flex-start">
-                          {activity.time && <Badge size="xs" variant="light" style={{
-                    minWidth: 50
-                  }}>
-                              {activity.time}
-                            </Badge>}
-                          <Text size="sm" style={{
-                    flex: 1
-                  }}>{activity.description}</Text>
-                        </Group>)}
-                    </Stack>
-                  </Accordion.Panel>
-                </Accordion.Item>)}
-            </Accordion>
-          </Paper>}
+        <PassengerItineraryPreview itinerary={tour.itinerary} />
 
         <Button variant="light" onClick={onClose} fullWidth>
           Close

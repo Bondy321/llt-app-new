@@ -309,7 +309,7 @@ test('active passenger session can read tour and photo metadata and write only i
   const db = dbFor(AUTH_UID);
   await assertSucceeds(db.ref(`app_sessions/${AUTH_UID}`).get());
   await assertFails(db.ref(`tours/${TOUR_ID}`).get());
-  await assertSucceeds(db.ref(`tours/${TOUR_ID}/itinerary`).get());
+  await assertFails(db.ref(`tours/${TOUR_ID}/itinerary`).get());
   await assertSucceeds(db.ref(`group_tour_photos/${TOUR_ID}`).get());
   await assertSucceeds(db.ref(`private_tour_photos/${TOUR_ID}/${PRINCIPAL_ID}`).get());
   await assertSucceeds(db.ref(`tour_manifests/${TOUR_ID}/bookings/BOOK-SESSION`).get());
@@ -327,10 +327,11 @@ test('active passenger session can read tour and photo metadata and write only i
 
 test('prepared or superseded installation authority denies a retained otherwise-active passenger session', async () => {
   const db = dbFor(AUTH_UID);
-  await assertSucceeds(db.ref(`tours/${TOUR_ID}/itinerary`).get());
+  await assertSucceeds(db.ref(`group_tour_photos/${TOUR_ID}`).get());
   for (const state of ['prepared', 'deletion_prepared', 'deleted']) {
     await testEnv.withSecurityRulesDisabled(context => context.database(dbUrl).ref(`app_session_authority/${AUTH_UID}/state`).set(state));
     assert.equal((await db.ref(`app_sessions/${AUTH_UID}/status`).get()).val(), 'active');
+    await assertFails(db.ref(`group_tour_photos/${TOUR_ID}`).get());
     await assertFails(db.ref(`tours/${TOUR_ID}/itinerary`).get());
     await assertFails(db.ref(`chat_presence_sessions/group/${SESSION_ID}`).set(buildChatStatusPayload()));
   }

@@ -10,7 +10,12 @@ const { randomUUID } = require('node:crypto');
 const { admin } = require('../../bootstrap/firebaseAdmin');
 const { getExpoPushClient } = require('../../infrastructure/notifications/expoPushClient');
 const { DEFAULT_LEASE_MS } = require('./notificationJobs');
+const { checkItineraryDelivery, suppressItineraryAttempt } = require('./itineraryDeliveryAuthority');
 const { isNotificationLifecycleRetentionFenced } = require('./notificationRetentionIntegration');
+
+const checkRetryRelease = (renewed, db, job, nowMs) => renewed
+  ? checkItineraryDelivery(db, job, nowMs).catch(() => 'defer')
+  : 'allow';
 
 const acquireNotificationAttemptRetryLease = async ({ attemptRef, attempt, nowMs }) => {
   const ownerId = randomUUID();
@@ -103,6 +108,11 @@ const createNotificationRetrySubmission = ({
       const checkedAtMs = nowMs + Math.max(0, Date.now() - startedAtMs);
       const renewed = Number(currentJob.expiresAtMs) > checkedAtMs
         && await renewNotificationJobSubmissionFence({ jobRef, leaseOwnerId: jobFence.ownerId, nowMs: checkedAtMs });
+      const gate = await checkRetryRelease(renewed, db, currentJob, checkedAtMs);
+      if (gate !== 'allow') {
+        await suppressItineraryAttempt(transitionDeliveryAttempt, db, sending, gate, checkedAtMs);
+        return { success: false, reason: 'ITINERARY_UNAVAILABLE' };
+      }
       const budget = renewed
         ? await admitProviderRequest({ db, count: 1, marketing: job.audienceType === 'marketing', providerClock })
         : { granted: false, retryAtMs: nowMs + 30_000, safeErrorCode: 'JOB_LEASE_LOST' };

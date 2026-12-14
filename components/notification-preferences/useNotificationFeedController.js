@@ -8,6 +8,7 @@ import {
   subscribeToNotificationFeed,
 } from '../../services/notificationInboxService';
 import { parseTimestampMs } from '../../services/timeUtils';
+import { visibleTourNotices } from '../../services/passenger-trip/itineraryRelease';
 
 const formatTimestamp = (isoDate) => {
   const parsedMs = parseTimestampMs(isoDate);
@@ -23,6 +24,7 @@ const formatTimestamp = (isoDate) => {
 
 export default function useNotificationFeedController({
   appSession,
+  passengerTrip,
   cacheOwnerId,
   isOnboarding,
   mountedRef,
@@ -30,8 +32,7 @@ export default function useNotificationFeedController({
   tourId,
   userId,
 }) {
-  const [items, setItems] = useState([]);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const [feed, setFeed] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
@@ -40,6 +41,8 @@ export default function useNotificationFeedController({
   const session = validateAppSession(appSession);
   const eligible = Boolean(!isOnboarding && userId && tourId && session?.tourId === tourId);
   const isDriver = session?.principalType === 'driver';
+  const items = visibleTourNotices(feed, isDriver, passengerTrip, tourId);
+  const unreadCount = items.filter(item => !item.isRead).length;
   const scopeKey = JSON.stringify([userId, session?.sessionId, session?.principalId, tourId, eligible]);
   const contextRef = useRef(null);
   const feedScopeRef = useRef(null);
@@ -47,7 +50,7 @@ export default function useNotificationFeedController({
 
   useEffect(() => {
     feedScopeRef.current = null;
-    setItems([]); setUnreadCount(0); setBusy(false);
+    setFeed([]); setBusy(false);
     const isCurrent = () => mountedRef.current && contextRef.current.scopeKey === scopeKey;
     if (!eligible) {
       setLoading(false);
@@ -72,10 +75,8 @@ export default function useNotificationFeedController({
         onUpdate: ({ items: nextItems, stale: nextStale = false }) => {
           if (!isCurrent()) return;
           clearTimeout(timeout);
-          const visible = nextItems.filter((item) => isDriver || item.screen !== 'DriverTourPack');
           feedScopeRef.current = scopeKey;
-          setItems(visible);
-          setUnreadCount(visible.filter((item) => !item.isRead).length);
+          setFeed(nextItems);
           setLoading(false);
           setError('');
           setStale(nextStale);

@@ -4,7 +4,7 @@ Welcome, Agent. This file is the operational source of truth for contributors wo
 
 For the first public launch, complete implementation and verification, then deliver through the actual protected-branch PR/CI rules in both repositories. Do not force-push or bypass protections. Ordinary pushes must never publish an OTA. Native/TestFlight/customer publication requires an explicit manual action for the reviewed exact commit with successful checks and matching backend/rules/provider prerequisites. This task authorizes repository delivery and isolated verification, not production deployment, shared resets, customer messages or app/store publication.
 
-Last updated: December 13, 2026
+Last updated: December 14, 2026
 
 Internal admin sign-in uses the LLT hosted origins, verified email, password, current TOTP sign-in and server-side administrator checks. See `docs/operations/operations-admin-sign-in.md`. Keep App Check mandatory on mobile HTTP endpoints. Shared Firebase product enforcement would block direct internal portal access. Do not enable it without a compatible portal design.
 
@@ -391,6 +391,8 @@ Source doc: `docs/data-contracts/operational-update-integrity.md`
 - Manifest queue badges, counts, failed retries, and conflict results must be scoped to the active tour.
 
 ### Itinerary Reliability
+
+- Passenger login and trip snapshots use `functions/src/domains/itinerary-release/public.js`. Never read a raw tour itinerary as a passenger. Assigned drivers retain operational reads. See `docs/data-contracts/itinerary-release.md` for source, approval, notification and deployment requirements.
 
 - `getTourItinerary` reads only `tours/{tourId}/itinerary`; an absent snapshot returns `null`, while a failed read throws so callers never erase a valid Tour Pack as if the itinerary were deleted.
 - Itinerary Tour Pack metadata uses `itineraryLastSyncedAt` and `itineraryRevision`; driver operational text uses `driverItineraryLastSyncedAt`. Metadata writes merge serially and keep the global `lastSyncedAt` monotonic.
@@ -974,9 +976,10 @@ Exported functions:
   - region `us-east1`
   - creates server-owned viewer/thumbnail variants and updates photo metadata
 - `sendItineraryNotification`
-  - RTDB update trigger on `/tours/{tourId}/itinerary`
+  - RTDB write trigger on `/tours/{tourId}/itinerary`, backed by release input triggers and the hourly London `releasePassengerItineraries` sweep
   - region `europe-west1`
-  - sends to tour participants plus assigned driver auth users
+  - publishes only the current released passenger version and checks authority again before push delivery
+- `manageItineraryRelease` serves the MFA-protected staff review queue in `europe-west1`. Approvals apply to the exact departure and content, and cannot bypass the three-day window.
 - `normalizeTourDateIndexes`
   - RTDB write trigger on `/tours/{tourId}/startDate`, region `europe-west1`
   - repairs or removes derived UTC date-query fields after start-date writes from every producer

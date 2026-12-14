@@ -1,8 +1,8 @@
 const { PARTS, normalizeScope, normalizeEnvelope, normalizePart, sameScope, versionValid } = require('./tripBoundary');
 const { validateContract } = require('../../src/shared/contracts/generated/passengerTrip');
+const { itineraryWindow } = require('./itineraryRelease');
 
 const createPassengerTripController = ({ scope: inputScope, seed, cache, request, subscribeSignals,
-  migrateSeed = async (_scope, value) => value,
   onInvalidSession = () => {}, schedule = setTimeout, cancel = clearTimeout,
   diagnostics = () => {}, coalesceMs = 40 }) => {
   const scope = normalizeScope(inputScope);
@@ -31,7 +31,7 @@ const createPassengerTripController = ({ scope: inputScope, seed, cache, request
     emit();
   };
   install(normalizeEnvelope(seed, scope), false);
-  const persist = async () => {
+  const persist = async (retirePreviousPlan = false) => {
     const captured = state.parts;
     try {
       const saved = await cache.write(scope, { schemaVersion: 1, scope, parts: captured }, current);
@@ -44,6 +44,19 @@ const createPassengerTripController = ({ scope: inputScope, seed, cache, request
     } catch {
       if (!current()) return;
       diagnostics('cache_save_failed', {});
+      // A full disk must not leave a withdrawn itinerary ready for the next
+      // restart. Only remove this exact session's display cache as a fallback.
+      if (retirePreviousPlan) {
+        try {
+          await cache.purge(scope);
+          if (!current()) return;
+          state = { ...state, parts: Object.fromEntries(Object.entries(state.parts).map(([name, part]) =>
+            [name, { ...part, persisted: false }])) };
+          // After freeing the old plan's space a smaller envelope may fit.
+          return persist(false);
+        }
+        catch { diagnostics('cache_withdrawal_failed', {}); }
+      }
     }
     emit();
   };
@@ -52,12 +65,7 @@ const createPassengerTripController = ({ scope: inputScope, seed, cache, request
       const cached = await cache.read(scope);
       if (!current()) return;
       if (cached) install(cached, true);
-      else if (Object.keys(state.parts).length) {
-        const migrated = await migrateSeed(scope, seed);
-        if (!current()) return;
-        install(normalizeEnvelope(migrated, scope), false);
-        await persist();
-      }
+      else if (Object.keys(state.parts).length) await persist();
     } catch { diagnostics('cache_read_failed', {}); }
     hydrated = true;
   })();
@@ -88,9 +96,26 @@ const createPassengerTripController = ({ scope: inputScope, seed, cache, request
         data = normalizePart(name, incoming.data, scope);
         if (!data) throw new Error('INVALID_RESPONSE');
       } else throw new Error('INVALID_RESPONSE');
-      if (old?.version === incoming.version) data = old.data;
       parts[name] = { data, version: incoming.version, checkedAtMs: response.checkedAtMs,
         status: online && foreground ? 'checked' : 'saved', persisted: false, error: null };
+      if (name === 'itinerary' && data && incoming.status === 'unchanged') {
+        parts.itinerary.releasedFor = old.releasedFor;
+      }
+    }
+    // Apply date and itinerary atomically before notifying views or writing to
+    // disk. A date-only signal can move the tour into or out of the window.
+    const window = itineraryWindow(parts.tour?.data?.startDate, response.checkedAtMs);
+    const dateChanged = requested.includes('tour')
+      && state.parts.tour?.data?.startDate !== parts.tour?.data?.startDate;
+    const received = response.parts?.itinerary?.status;
+    if (requested.includes('itinerary') && received === 'value' && window?.open) {
+      parts.itinerary.releasedFor = window.departure;
+    }
+    if (parts.itinerary?.data && (!window?.open || parts.itinerary.releasedFor !== window.departure)) {
+      parts.itinerary = { data: null, version: null, checkedAtMs: null, status: 'saved', persisted: false };
+    }
+    if (dateChanged && window?.open && (!requested.includes('itinerary') || received === 'unchanged')) {
+      dirty.add('itinerary');
     }
     state = { ...state, parts };
     emit();
@@ -150,10 +175,11 @@ const createPassengerTripController = ({ scope: inputScope, seed, cache, request
           versions: Object.fromEntries(requested.filter((name) => state.parts[name]?.version)
             .map((name) => [name, state.parts[name].version])), signal: abort.signal });
         if (!current()) return;
+        const previousPlan = state.parts.itinerary?.data;
         const unavailable = apply(response, requested);
         cancelRetries(requested.filter((name) => !unavailable.includes(name)), true);
         retryParts(unavailable);
-        await persist();
+        await persist(Boolean(previousPlan && previousPlan !== state.parts.itinerary?.data));
       } catch (error) { if (current()) fail(requested, error); }
       finally { abort = null; }
     })().finally(() => {

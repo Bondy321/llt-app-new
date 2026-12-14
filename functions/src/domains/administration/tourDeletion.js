@@ -27,6 +27,7 @@ const buildTourDeletionUpdates = ({
     [`private_tour_photos/${tourId}`]: null,
     [`broadcasts/${tourId}`]: null,
     [`tour_notifications/${tourId}`]: null,
+    [`itinerary_release_notifications/v1/${tourId}`]: null,
     [`notification_read_state/${tourId}`]: null,
     [`notification_read_migration_requests/${tourId}`]: null,
     [`notification_read_legacy_cleanup_queue/${tourId}`]: null,

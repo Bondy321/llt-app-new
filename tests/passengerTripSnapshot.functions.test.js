@@ -100,7 +100,8 @@ const baseState = () => ({
       itinerary: {
         title: 'Your day',
         revision: 3,
-        updatedAt: 1_787_990_400_000,
+        updatedBy: 'driver',
+        updatedAt: 1_789_000_000_000,
         days: [{ day: 1, content: 'Cruise and viewpoints', internalNotes: 'private' }],
         supplierDocuments: ['private.pdf'],
       },

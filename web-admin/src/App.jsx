@@ -47,6 +47,7 @@ import {
   IconUser,
   IconChevronDown,
   IconMap,
+  IconCalendarEvent,
 } from '@tabler/icons-react';
 
 import { hasOperationsAdminAccess } from './services/adminAuthService';
@@ -54,6 +55,7 @@ import { hasOperationsAdminAccess } from './services/adminAuthService';
 const Dashboard = lazy(() => import('./components/Dashboard'));
 const DriversManager = lazy(() => import('./components/DriversManager').then((module) => ({ default: module.DriversManager })));
 const ToursManager = lazy(() => import('./components/ToursManager'));
+const ItineraryReadiness = lazy(() => import('./components/ItineraryReadiness'));
 const BroadcastPanel = lazy(() => import('./components/BroadcastPanel').then((module) => ({ default: module.BroadcastPanel })));
 const ContentModerationPanel = lazy(() => import('./components/ContentModerationPanel').then((module) => ({ default: module.ContentModerationPanel })));
 const Settings = lazy(() => import('./components/Settings'));
@@ -64,6 +66,7 @@ const navItems = [
   { path: '/', label: 'Dashboard', icon: IconDashboard, color: 'brand' },
   { path: '/drivers', label: 'Driver Management', icon: IconUsers, color: 'blue' },
   { path: '/tours', label: 'Tours', icon: IconMap, color: 'green' },
+  { path: '/itineraries', label: 'Itinerary Readiness', icon: IconCalendarEvent, color: 'indigo' },
   { path: '/track-coaches', label: 'Track Coaches', icon: IconBus, color: 'teal' },
   { path: '/broadcast', label: 'Broadcast', icon: IconSpeakerphone, color: 'orange' },
   { path: '/moderation', label: 'Moderation', icon: IconFlag, color: 'red' },
@@ -391,7 +394,7 @@ function AppLayout({ user }) {
 
       {/* Navigation Sidebar */}
       <AppShell.Navbar p="md">
-        <AppShell.Section grow>
+        <AppShell.Section grow style={{ overflowY: 'auto' }}>
           <Stack gap="xs">
             {navItems.map((item) => (
               <MantineNavLink
@@ -444,6 +447,7 @@ function AppLayout({ user }) {
             <Route path="/" element={<Dashboard />} />
             <Route path="/drivers" element={<DriversManager />} />
             <Route path="/tours" element={<ToursManager />} />
+            <Route path="/itineraries" element={<ItineraryReadiness />} />
             <Route path="/track-coaches" element={<TrackCoaches />} />
             <Route path="/broadcast" element={<BroadcastPanel />} />
             <Route path="/moderation" element={<ContentModerationPanel />} />

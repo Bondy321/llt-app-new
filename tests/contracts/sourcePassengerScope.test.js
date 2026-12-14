@@ -6,7 +6,9 @@ const path = require('node:path');
 const test = require('node:test');
 const { sourcePassengerRuleBoundaries, sourcePassengerScopeGuard } = require('../helpers/sourcePassengerScopeRules');
 const { unwrapReviewedAuthorityConstraints, unwrapReviewedServerReadGrant, assertOrdinaryRuleDenied } = require('../helpers/reviewedRuleConstraints');
-const CLOSED_PASSENGER_BOUNDARIES = new Set(['chats/$tourId/typing/$id/.write', 'chats/$tourId/presence/$id/.write']);
+const CLOSED_PASSENGER_BOUNDARIES = new Set([
+  'chats/$tourId/typing/$id/.write', 'chats/$tourId/presence/$id/.write', 'tours/$tourId/itinerary/.read',
+]);
 const rules = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../database.rules.json'), 'utf8')).rules;
 const boundaryKeys = new Set(sourcePassengerRuleBoundaries.map(([name, permission]) => `${name}/${permission}`));
 

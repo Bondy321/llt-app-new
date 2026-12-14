@@ -20,6 +20,7 @@ import { getDriverLocationPresentation } from '../utils/driverLocation';
 import { COLORS as THEME, RADIUS, SHADOWS, SPACING } from '../theme';
 import createTourHomeScreenStyles from './styles/TourHomeScreen.styles';
 import { getPickupCountdownState } from '../services/pickupTimeParser';
+import { itineraryAvailability } from '../services/passenger-trip/itineraryRelease';
 const { buildTourHomeActionPlan } = require('../utils/tourHomeActionPlanner');
 const styles = createTourHomeScreenStyles({ StyleSheet, COLORS, RADIUS, SHADOWS, SPACING });
 export default function TourHomeScreen({
@@ -354,6 +355,10 @@ export default function TourHomeScreen({
     onNavigate(screen, params);
   }, [activeTourId, bookingRef, onNavigate]);
 
+  const itineraryAccess = useMemo(() => itineraryAvailability({
+    startDate: tourData?.startDate, tourName: tourData?.name, part: passengerTrip?.parts?.itinerary,
+    nowMs: passengerTrip?.nowMs, isConnected,
+  }), [tourData?.startDate, tourData?.name, passengerTrip?.parts?.itinerary, passengerTrip?.nowMs, isConnected]);
   const menuItems = [
     {
       id: 'Photobook',
@@ -372,7 +377,7 @@ export default function TourHomeScreen({
     {
       id: 'Itinerary',
       title: 'Itinerary',
-      subtitle: 'Full schedule',
+      subtitle: itineraryAccess.label,
       icon: 'map-legend',
       color: THEME.primaryLight,
     },
@@ -447,7 +452,7 @@ export default function TourHomeScreen({
       actionPlan, bookingData, driverLocationActive, driverLocationAvailable, driverLocationPresentation, greeting,
       handleCallDriver, handleLogout, handleMessageDriver, isHeaderMenuOpen, isNoShow, manifestStatus,
       manifestStatusMeta, menuItems, navigateWithLog, noShowAcknowledged, onRefresh, orderedQuickActions,
-      passengerTrip, primaryPickupDate, primaryPickupTime, refreshing, refreshNotice, responsiveStyles,
+      itineraryAccess, passengerTrip, primaryPickupDate, primaryPickupTime, refreshing, refreshNotice, responsiveStyles,
       screenLayout, scrollViewRef, setIsHeaderMenuOpen, setNoShowAcknowledged, tourCode, tourData,
   }} />;
 }

@@ -56,9 +56,11 @@ const normalizePassengerTripRequest = (body) => {
  * @param {'booking'|'tour'|'itinerary'} name
  * @param {any} data
  * @param {Record<string, string>} versions
+ * @param {string|null} [startDate]
  */
-const buildPassengerTripPart = (name, data, versions) => {
-  const version = fingerprintPassengerTripContent(data);
+const buildPassengerTripPart = (name, data, versions, startDate = null) => {
+  const version = fingerprintPassengerTripContent(name === 'itinerary' && data && startDate
+    ? { startDate, data } : data);
   if (versions[name] === version) return { status: 'unchanged', version };
   if (name === 'itinerary' && data === null) return { status: 'absent', version };
   return { status: 'value', version, data };

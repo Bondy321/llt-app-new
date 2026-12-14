@@ -1,14 +1,13 @@
-const LEGACY_ITINERARY_PLACEHOLDER = 'itinerary coming soon!';
+const LEGACY_ITINERARY_PLACEHOLDER = /^itinerary coming soon[!. ]*$/iu;
 const SOURCE_STATUSES = new Set(['ready', 'missing_source', 'operator_preserved', 'pending_generation']);
 
 const cleanText = (value) => (typeof value === 'string' ? value.trim() : '');
-const isLegacyPlaceholder = (value) => cleanText(value).toLowerCase() === LEGACY_ITINERARY_PLACEHOLDER;
+const isLegacyPlaceholder = (value) => LEGACY_ITINERARY_PLACEHOLDER.test(cleanText(value));
 
 export const hasSubstantiveCustomerItinerary = (itinerary) => {
   const days = Array.isArray(itinerary?.days) ? itinerary.days : [];
   return days.some((day) => {
-    if (cleanText(day?.content) && !isLegacyPlaceholder(day.content)) return true;
-    if (cleanText(day?.description) && !isLegacyPlaceholder(day.description)) return true;
+    if (cleanText(day?.content)) return !isLegacyPlaceholder(day.content);
     return (Array.isArray(day?.activities) ? day.activities : []).some((activity) => (
       cleanText(activity?.description) && !isLegacyPlaceholder(activity.description)
     ));
@@ -39,14 +38,20 @@ export const getTourItineraryReadiness = (tour = {}) => {
   const reportDate = formatReportDate(source?.reportDate);
   const hasDetails = hasSubstantiveCustomerItinerary(tour?.itinerary);
 
+  if (source?.reviewRequired) {
+    return { state: 'conflict', color: 'red', label: 'Check itinerary source', detail: 'The source needs review. Check the notes against this departure before advising passengers.' };
+  }
+  if (/\bmystery\b/iu.test(tour?.name || '') && !hasDetails) {
+    return { state: 'mystery', color: 'indigo', label: 'Mystery trip', detail: 'No public itinerary is expected for a surprise departure.' };
+  }
   if (sourceStatus === 'pending_generation') {
     const received = reportDate ? ` on ${reportDate}` : '';
     return {
       state: 'pending_generation',
       color: 'orange',
       label: hasDetails ? 'Itinerary update pending' : 'Itinerary pending',
-      detail: `Source received${received}. A later import will prepare the passenger itinerary. ${hasDetails
-        ? 'The previous version is still available. Check it before advising passengers.'
+      detail: `Source received${received}. The passenger itinerary is waiting for preparation. ${hasDetails
+        ? 'The previous version is still available to staff. Check the release status before advising passengers.'
         : 'No detailed passenger itinerary is available yet.'}`,
     };
   }
@@ -66,7 +71,7 @@ export const getTourItineraryReadiness = (tour = {}) => {
       : { state: 'preserved_details_missing', color: 'orange', label: 'Preserved itinerary missing', detail: 'The importer reports operator-owned content, but no substantive customer itinerary is currently stored.' };
   }
   if (hasDetails) {
-    return { state: 'details_unverified', color: 'gray', label: 'Itinerary available · source unverified', detail: 'A substantive itinerary is stored, but there is no recognized source-availability record.' };
+    return { state: 'details_unverified', color: 'gray', label: 'Draft stored · source unverified', detail: 'A substantive itinerary is stored, but there is no recognized source-availability record.' };
   }
   if (hasLegacyPlaceholderOnlyItinerary(tour?.itinerary)) {
     return { state: 'legacy_placeholder', color: 'orange', label: 'Placeholder only', detail: 'The stored customer itinerary contains only the exact legacy placeholder; source availability is not recorded.' };

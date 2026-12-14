@@ -35,12 +35,10 @@ const {
   scheduleNotificationRetentionIfEligible,
   withNotificationAttemptRetentionBoundary,
 } = require('./notificationRetentionIntegration');
-const { mapWithConcurrency, resolveFanoutStatus } = require('./notificationWorkerUtils');
+const { checkItineraryDelivery, suppressItineraryAttempt } = require('./itineraryDeliveryAuthority');
+const { MAX_EXPO_PAYLOAD_BYTES, buildExpoPushMessage, mapWithConcurrency, resolveFanoutStatus } = require('./notificationWorkerUtils');
 
 const RECEIPT_DUE_DELAY_MS = 15 * 60 * 1000;
-// Expo documents a 4 KiB payload ceiling. Keep headroom for provider-added
-// envelope fields that are not represented by the SDK message object.
-const MAX_EXPO_PAYLOAD_BYTES = 3800;
 const RETRYABLE_TICKET_ERRORS = new Set(['MessageRateExceeded', 'ExpoServerError', 'InternalError']);
 const CONFIGURATION_TICKET_ERRORS = new Set(['MismatchSenderId', 'InvalidCredentials']);
 const recordMetric = (metrics, key, amount = 1) => {
@@ -75,32 +73,6 @@ const transitionDeliveryAttempt = async (db, attemptId, current, patch, nowMs) =
   if (next.receiptStatus === 'receipt_pending') { queueKind = 'receipt'; dueAtMs = next.receiptDueAtMs; }
   return commitAttemptTransition(db, attemptId, current,
     { ...retentionPatch, updatedAtMs: nowMs }, queueKind, dueAtMs);
-};
-
-/** @param {any} job @param {any} recipient @param {number} nowMs */
-const buildExpoPushMessage = (job, recipient, nowMs = Date.now()) => {
-  const policy = job.deliveryPolicy || {};
-  const message = {
-    to: recipient.token,
-    title: job.presentation.title,
-    body: job.presentation.body,
-    data: job.navigation || {},
-    sound: policy.sound || 'default',
-    priority: policy.priority || 'default',
-    channelId: policy.channelId || 'default',
-    ttl: Math.max(1, Math.floor((Number(job.expiresAtMs) - nowMs) / 1000)),
-    expiration: Math.floor(Number(job.expiresAtMs) / 1000),
-    ...(policy.interruptionLevel ? { interruptionLevel: policy.interruptionLevel } : {}),
-    ...(policy.collapseId ? { collapseId: policy.collapseId } : {}),
-    ...(policy.androidTag ? { tag: policy.androidTag } : {}),
-    ...(policy.iosThreadId ? { threadId: policy.iosThreadId } : {}),
-  };
-  if (Buffer.byteLength(JSON.stringify(message), 'utf8') > MAX_EXPO_PAYLOAD_BYTES) {
-    const error = new Error('Notification payload exceeds provider size limit');
-    error.code = 'MessageTooBig';
-    throw error;
-  }
-  return message;
 };
 
 /** @param {any} db @param {any} job @param {any} recipient @param {number} nowMs @param {number} generation */
@@ -341,18 +313,25 @@ const recoverUnsentChunk = async (db, items, nowMs) => {
 };
 
 const sendPreparedChunks = async (db, job, prepared, expo, nowMs, providerClock = Date.now, confirmLease = null) => {
+  const startedAtMs = Date.now();
   for (const chunk of expo.chunkPushNotifications(prepared.map((item) => item.message))) {
     const items = chunk.map((message) => prepared.find((item) => item.message === message)).filter(Boolean);
     if (!items.length) continue;
     // Persist all request intentions before the final budget reservation. No
     // network request is made if preparation or budget publication fails.
+    let gate;
     try {
       for (const item of items) await markRequestStarted(db, item.claimed, nowMs);
       // The preceding per-attempt writes can take longer than the job lease.
       if (confirmLease) await confirmLease();
+      gate = await checkItineraryDelivery(db, job, nowMs + Math.max(0, Date.now() - startedAtMs));
     } catch (error) {
       await recoverUnsentChunk(db, items, nowMs);
       throw error;
+    }
+    if (gate !== 'allow') {
+      await settleChunk(items, item => suppressItineraryAttempt(transitionDeliveryAttempt, db, item.claimed.attempt, gate, nowMs));
+      continue;
     }
     const budget = await admitProviderRequest({ db, count: items.length, marketing: job.audienceType === 'marketing', providerClock });
     if (!budget.granted) {
@@ -390,8 +369,12 @@ const { acquireNotificationRetrySubmissionFence, releaseNotificationRetrySubmiss
 /** @param {{ db?: any, jobRef: any, job: any, nowMs?: number, expo?: any, leaseOwnerId?: string | null, syncSourceStatus?: Function, publishCriticalWarning?: Function, providerClock?: () => number, metrics?: any }} options */
 const processNotificationJobPage = async ({ db = admin.database(), jobRef, job, nowMs = Date.now(), expo = getExpoPushClient(), leaseOwnerId = null, syncSourceStatus = syncNotificationSourceStatus, publishCriticalWarning = publishCriticalFanoutWarning, metrics = null, providerClock = Date.now }) => {
   const startedAtMs = Date.now();
-  if (job.supersededByJobId || Number(job.expiresAtMs) <= nowMs) {
-    return expireLeasedNotificationJob({ db, jobRef, job, leaseOwnerId, nowMs, syncSourceStatus, publishCriticalWarning });
+  const expired = job.supersededByJobId || Number(job.expiresAtMs) <= nowMs;
+  const releaseWithdrawn = await checkItineraryDelivery(db, job, nowMs) === 'withdrawn';
+  if (expired || releaseWithdrawn) {
+    return expireLeasedNotificationJob({
+      db, jobRef, job, leaseOwnerId, nowMs, syncSourceStatus, publishCriticalWarning, releaseWithdrawn,
+    });
   }
   const expectedCursor = job.afterRecipientId || null;
   const pageId = buildAudiencePageId(job.jobId, expectedCursor);

@@ -2,6 +2,7 @@ const {
   normalizePassengerBookingProjection, normalizePassengerTourProjection, normalizePassengerItinerary,
 } = require('../passengerDataBoundary');
 const { validateContract } = require('../../src/shared/contracts/generated/passengerTrip');
+const { itineraryWindow } = require('./itineraryRelease');
 
 const PARTS = Object.freeze(['booking', 'tour', 'itinerary']);
 const SCOPE_FIELDS = ['authUid', 'principalId', 'bookingRef', 'tourId', 'sessionId'];
@@ -39,17 +40,28 @@ const normalizeEnvelope = (value, scope) => {
     const part = value.parts?.[name];
     if (!part) continue;
     if (part.data === undefined) continue;
+    // Old login packs and pre-release caches can carry copied notes. Preserve
+    // the rest of the booking, but never present those notes as a checked plan.
+    if (name === 'itinerary' && part.data !== null) {
+      const window = itineraryWindow(parts.tour?.data?.startDate, part.checkedAtMs ?? null);
+      if (!window?.open || part.releasedFor !== window.departure || !versionValid(part.version)
+        || !Number.isSafeInteger(part.checkedAtMs) || part.checkedAtMs <= 0) {
+        parts.itinerary = { data: null, version: null, checkedAtMs: null };
+        continue;
+      }
+    }
     const data = normalizePart(name, part.data, scope);
     if (!data && !(name === 'itinerary' && part.data === null)) return null;
     parts[name] = { data, version: versionValid(part.version) ? part.version : null,
       checkedAtMs: Number.isSafeInteger(part.checkedAtMs) && part.checkedAtMs > 0 ? part.checkedAtMs : null };
+    if (name === 'itinerary' && data) parts.itinerary.releasedFor = part.releasedFor;
   }
   return { schemaVersion: 1, scope: normalizeScope(scope), parts };
 };
 const seedEnvelope = (scope, booking, tour) => normalizeEnvelope({
   schemaVersion: 1, scope, parts: {
     booking: { data: { ...booking, tourId: scope.tourId } },
-    tour: { data: tour }, itinerary: { data: normalizePassengerItinerary(tour?.itinerary) },
+    tour: { data: tour }, itinerary: { data: null },
   },
 }, scope);
 

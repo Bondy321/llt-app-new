@@ -138,6 +138,7 @@ const renderItinerary = (context) => {
     <ItineraryScreen
       {...commonScreenProps(context)}
       onBack={() => context.navigateBack(isDriver ? 'DriverHome' : 'TourHome')}
+      onBooking={() => context.navigateTo('TourHome', {}, { reset: true })}
       tourId={context.screenParams.tourId || context.tourData?.id}
       tourName={context.tourData?.name}
       startDate={context.tourData?.startDate}
@@ -207,6 +208,7 @@ const renderNotificationPreferences = (context) => {
   return (
     <NotificationPreferencesScreen
       appSession={context.appSession}
+      passengerTrip={context.passengerTrip}
       onBack={() => context.navigateBack(returnTarget, { from: 'NotificationPreferences' })}
       userId={userId}
       isOnboarding={context.screenParams?.isOnboarding === true}
