@@ -18,7 +18,7 @@ const styles = createTourHomeScreenStyles({ StyleSheet, COLORS, RADIUS, SHADOWS,
 export default function TourHomeView(props) {
   const { actionPlan, bookingData, driverLocationActive, driverLocationAvailable, greeting, handleCallDriver,
     handleLogout, handleMessageDriver, isHeaderMenuOpen, isNoShow, manifestStatus, manifestStatusMeta,
-    menuItems, navigateWithLog, noShowAcknowledged, onRefresh, orderedQuickActions, passengerTrip,
+    menuItems, navigateWithLog, noShowAcknowledged, onRefresh, orderedQuickActions, passengerTrip, itineraryAccess,
     primaryPickupDate, primaryPickupTime, refreshing, refreshNotice, responsiveStyles, scrollViewRef, setIsHeaderMenuOpen,
     setNoShowAcknowledged, tourCode, tourData } = props;
 return (
@@ -146,7 +146,8 @@ return (
           </AnimatedCard>
 
           {passengerTrip ? (
-            <TripDataStatus parts={passengerTrip.parts} nowMs={passengerTrip.nowMs} refreshNotice={refreshNotice} />
+            <TripDataStatus parts={passengerTrip.parts} nowMs={passengerTrip.nowMs}
+              refreshNotice={refreshNotice} itineraryAccess={itineraryAccess} />
           ) : null}
 
           {/* Pickup countdown timer */}
@@ -388,8 +389,7 @@ return (
             </AnimatedCard>
           )}
 
-          {/* Today's Agenda */}
-          {tourData && (
+          {tourData && itineraryAccess.status === 'available' && (
             <AnimatedCard delay={250}>
               <TodaysAgendaCard
                 tourData={tourData}
@@ -400,13 +400,10 @@ return (
             </AnimatedCard>
           )}
 
-          {/* Find My Bus - Enhanced Feature Card */}
           <AnimatedCard
             style={styles.findBusCard}
             delay={300}
-            onPress={() => {
-              navigateWithLog('Map', {}, 'find_bus_card');
-            }}
+            onPress={() => navigateWithLog('Map', {}, 'find_bus_card')}
             accessibilityLabel="Find My Bus"
             accessibilityHint="View your driver's location on the map"
           >

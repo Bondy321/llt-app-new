@@ -6,7 +6,7 @@ const { createTripApi } = require('../services/passenger-trip/tripApi');
 const { getTripCache } = require('../services/passenger-trip/tripCache');
 const { normalizeScope, scopeKey, seedEnvelope } = require('../services/passenger-trip/tripBoundary');
 const { registerTripController } = require('../services/passenger-trip/tripLifecycle');
-const { readLegacyTripSeed } = require('../services/passenger-trip/legacyTripSeed');
+const { itineraryWindow } = require('../services/passenger-trip/itineraryRelease');
 
 export const passengerTripEnabled = () => process.env.EXPO_PUBLIC_PASSENGER_TRIP_ENABLED === 'true';
 
@@ -27,22 +27,37 @@ export default function usePassengerTrip({ scope: offlineScope, bookingData, tou
     const controller = createPassengerTripController({
       scope: initial.scope, seed: seedEnvelope(initial.scope, initial.bookingData, initial.tourData),
       cache: getTripCache(), request: api.request, subscribeSignals: api.subscribeSignals,
-      migrateSeed: readLegacyTripSeed,
       onInvalidSession: (event) => latest.current.onInvalidSession?.(event),
       diagnostics: (event, details) => logger.debug('PassengerTrip', event, details),
     });
     controllerRef.current = controller;
+    let lastTick = Date.now();
+    setNowMs(lastTick);
     setSnapshot(controller.getState());
     const unsubscribe = controller.subscribe(setSnapshot);
     const unregister = registerTripController(controller);
     controller.setAvailability(initial.isConnected, AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
     const appState = AppState.addEventListener('change', (state) => {
-      setNowMs(Date.now());
+      lastTick = Date.now();
+      setNowMs(lastTick);
       controller.setAvailability(latest.current.isConnected, state === 'active');
     });
-    const timer = setInterval(() => setNowMs(Date.now()), 60000);
+    // Align the existing clock to UK midnight. No signal is emitted when the
+    // calendar alone changes. Foreground/reconnect already recheck all parts.
+    let timer;
+    const tick = () => {
+      const now = Date.now();
+      const start = controller.getState().parts.tour?.data?.startDate;
+      if (itineraryWindow(start, lastTick)?.open === false && itineraryWindow(start, now)?.open) {
+        controller.refresh('release', ['tour', 'itinerary']);
+      }
+      lastTick = now;
+      setNowMs(now);
+      timer = setTimeout(tick, 60000 - now % 60000);
+    };
+    timer = setTimeout(tick, 60000 - lastTick % 60000);
     return () => {
-      unsubscribe(); unregister(); appState.remove(); clearInterval(timer);
+      unsubscribe(); unregister(); appState.remove(); clearTimeout(timer);
       if (controllerRef.current === controller) controllerRef.current = null;
     };
   }, [ownerKey]);

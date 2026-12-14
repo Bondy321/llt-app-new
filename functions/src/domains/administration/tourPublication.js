@@ -12,6 +12,7 @@ const bookingRoots = new Set(['bookings', 'booking_identities', 'passenger_ident
 const isScopedSupportPath = ({ root, id, field, parts, value, scope, bookings }) => {
   if (root === 'manual_booking_creation_locks') return (id === 'tours' && scope.has(field)) || (id === 'bookings' && bookings.has(field));
   if (root === 'driver_assignment_locks') return id === 'tours' && scope.has(field) && value === null;
+  if (root === 'itinerary_release_notifications') return id === 'v1' && parts.length === 3 && scope.has(field) && value === null;
   if (root === 'passenger_trip_signals') return id === 'v1' && ((field === 'bookings' && bookings.has(parts[3])) || (field === 'tours' && scope.has(parts[3])));
   return false;
 };

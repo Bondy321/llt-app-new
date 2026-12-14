@@ -204,6 +204,41 @@ test.after(async () => {
   }
 });
 
+test('staff review pages equal departure dates and commits only the exact reviewed tour', async () => {
+  const { manageReview } = require('../../functions/src/domains/administration/itineraryReview');
+  const { readItineraryRelease } = require('../../functions/src/domains/itinerary-release/public');
+  const nowMs = Date.parse('2026-12-14T12:00:00Z');
+  const data = Object.fromEntries(Array.from({ length: 27 }, (_, index) => {
+    const key = 'Review_' + index;
+    return ['tours/' + key, { name: 'Example', tourCode: key, isActive: true, startDate: '17/12/2026',
+      startDateEpochMs: Date.parse('2026-12-17'), endDate: '17/12/2026', driver_itinerary: 'Private depot',
+      itinerary: { days: [{ day: 1, content: 'Public visit' }] } }];
+  }));
+  await testEnv.withSecurityRulesDisabled(async context => {
+    const db = context.database(dbUrl);
+    await db.ref().update(data);
+    const call = body => manageReview({ db, body, nowMs, authUid: ADMIN_UID });
+    try {
+      const { tours } = await call({ action: 'list' });
+      assert.equal(tours.length, 27);
+      assert.equal(new Set(tours.map(row => row.tourId)).size, 27);
+      assert.equal(JSON.stringify(tours).includes('Private depot'), false);
+      const { tourId, revision } = tours[0];
+      const read = () => readItineraryRelease({ db, tourId, nowMs });
+      assert.equal((await read()).itinerary, null);
+      const { tour } = await call({ action: 'review', tourId, revision, mode: 'approved' });
+      assert.equal(tour.state, 'released');
+      assert.equal((await read()).itinerary.days[0].content, 'Public visit');
+      await assert.rejects(call({ action: 'review', tourId, revision, mode: 'auto' }), /ITINERARY_CHANGED/);
+      await call({ action: 'review', tourId, revision: tour.revision, mode: 'withheld' });
+      assert.equal((await read()).itinerary, null);
+      assert.equal((await db.ref('tours/' + tourId + '/driver_itinerary').get()).val(), 'Private depot');
+    } finally {
+      await db.ref().update(Object.fromEntries(Object.keys(data).map(key => [key, null])));
+    }
+  });
+});
+
 test('keeps participant authority server-owned and denies passenger tour mutation', async () => {
   await assertFails(dbFor(OTHER_PASSENGER_AUTH_UID).ref(`tours/${TOUR_ID}/participants/${OTHER_PASSENGER_AUTH_UID}`).set({
     userId: OTHER_PASSENGER_AUTH_UID,
@@ -230,8 +265,11 @@ test('passengers can read only explicit safe tour leaves while assigned drivers 
   await assertFails(dbFor(OTHER_PASSENGER_AUTH_UID).ref(`tours/${TOUR_ID}`).get());
   await assertFails(dbFor(UNATTACHED_AUTH_UID).ref(`tours/${TOUR_ID}`).get());
 
-  await assertSucceeds(dbFor(PASSENGER_AUTH_UID).ref(`tours/${TOUR_ID}/itinerary`).get());
-  await assertSucceeds(dbFor(OTHER_PASSENGER_AUTH_UID).ref(`tours/${TOUR_ID}/itinerary`).get());
+  await assertFails(dbFor(PASSENGER_AUTH_UID).ref(`tours/${TOUR_ID}/itinerary`).get());
+  await assertFails(dbFor(OTHER_PASSENGER_AUTH_UID).ref(`tours/${TOUR_ID}/itinerary`).get());
+  await assertSucceeds(dbFor(DRIVER_AUTH_UID).ref('tours/' + TOUR_ID + '/itinerary').get());
+  await assertFails(dbFor(PASSENGER_AUTH_UID).ref('tours/' + TOUR_ID + '/itineraryRelease').get());
+  await assertFails(dbFor(DRIVER_AUTH_UID).ref('tours/' + TOUR_ID + '/itineraryRelease').set({mode:'approved'}));
   await assertFails(dbFor(PASSENGER_AUTH_UID).ref(`tours/${TOUR_ID}/driver_itinerary`).get());
   await assertFails(dbFor(PASSENGER_AUTH_UID).ref(`tours/${TOUR_ID}/services`).get());
   await assertSucceeds(dbFor(PASSENGER_AUTH_UID).ref(`tours/${TOUR_ID}/participants/${PASSENGER_AUTH_UID}`).get());

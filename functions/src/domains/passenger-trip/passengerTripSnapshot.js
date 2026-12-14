@@ -8,9 +8,9 @@ const { isPassengerDeviceAuthorized } = loadLegacyLibrary('passengerIdentity');
 const { normalizeTourKeyForComparison, resolveTrimmedString } = require('../../infrastructure/validation/stringNormalization');
 const {
   buildPassengerSafeBooking,
-  buildPassengerSafeItinerary,
   buildPassengerSafeTour,
 } = require('../passenger-auth/public');
+const { readItineraryRelease } = require('../itinerary-release/public');
 const { buildPassengerTripPart, PASSENGER_TRIP_SCHEMA_VERSION } = require('./passengerTripContract');
 
 const TOUR_SUMMARY_LEAVES = Object.freeze([
@@ -190,16 +190,19 @@ const readPassengerTripSnapshot = async ({
   const reads = request.parts.map(async (part) => {
     if (part === 'booking') return buildPassengerSafeBooking(scope.bookingRef, booking, scope.tourId);
     if (part === 'tour') return readConsistentTourSummary({ db, tourId: scope.tourId, parseDateOnly });
-    const itinerary = await readValue(db, `tours/${scope.tourId}/itinerary`);
-    return buildPassengerSafeItinerary(itinerary);
+    return readItineraryRelease({ db, tourId: scope.tourId, nowMs });
   });
   const settled = await Promise.allSettled(reads);
   const parts = {};
   request.parts.forEach((part, index) => {
     const result = settled[index];
-    parts[part] = result.status === 'fulfilled'
-      ? buildPassengerTripPart(part, result.value, request.versions)
-      : { status: 'unavailable' };
+    if (result.status !== 'fulfilled') {
+      parts[part] = { status: 'unavailable' };
+    } else if (part === 'itinerary') {
+      parts[part] = buildPassengerTripPart(part, result.value.itinerary, request.versions, result.value.startDate);
+    } else {
+      parts[part] = buildPassengerTripPart(part, result.value, request.versions);
+    }
   });
   await ensurePassengerTripAuthorityStillCurrent({
     db,

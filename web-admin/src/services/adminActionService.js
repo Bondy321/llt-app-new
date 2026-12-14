@@ -21,7 +21,7 @@ export async function postAdminAction(functionName, body, options = {}) {
     throw new Error('Your admin session has expired. Sign in again and retry.');
   }
 
-  const { response, payload } = await adminHttpRequest(endpoint, body);
+  const { response, payload } = await adminHttpRequest(endpoint, body, { timeoutMs: options.timeoutMs });
   if (!response.ok || !isAdminActionSuccessResponse(payload)) {
     const reason = payload?.reason || 'INTERNAL_ERROR';
     const error = new Error(options.reasonMessages?.[reason] || options.fallbackError || 'The operation could not be completed safely.');

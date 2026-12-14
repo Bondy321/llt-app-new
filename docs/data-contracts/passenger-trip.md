@@ -64,11 +64,17 @@ lifecycle checks can start a fresh budget. Withdrawal/absence does not retry.
 Manual refresh settles independently
 of outgoing queues and optional manifest/location reads.
 
-Login projections are a nonblocking unverified seed because the legacy login
-contract lacks per-part check metadata. This intentionally performs one background
-validation, not another login or a second blocking fetch. Every requested part has
-its own freshness and durable-save status. Clock ticks/foreground update day context
-without network polling. Driver/disabled itinerary keeps its existing editing path.
+Login seeds booking and tour details immediately. The passenger itinerary requires
+a checked snapshot. Each part retains its own freshness and durable-save status.
+The three-day window starts at midnight in Europe/London, including across BST
+changes. The foreground clock checks the tour and itinerary once as the window
+opens, without network polling. Reconnect and resume check all parts. A changed
+departure date invalidates plans checked for another date and prompts a fresh
+read when eligible. The server can withhold content beyond the opening date.
+An absent itinerary clears the saved plan. Home, direct navigation and the inbox
+use the same visibility decision. Passengers see only itinerary notices from
+the gated publisher within the current window while the plan is available.
+Drivers retain their operational access and editing path.
 
 ## Cache, migration and cleanup
 
@@ -83,10 +89,14 @@ deletion recovery retain their existing owners.
 Legacy session keys and pack remain authentication/compatibility seeds. Enabled
 navigation writes only its route and identity binding; content refresh never writes
 those keys or pack timestamps. Offline login no longer stamps a new pack sync time.
-On first exact-owner use, legacy itineraries are narrowed; comparable revisions
-select the later published content. Otherwise the safe nested view stays unverified
-until an online check. Unknown/cross-principal caches are rejected. A committed new
-envelope takes precedence. Driver caches are unchanged.
+Legacy packs and login projections cannot supply the passenger plan. A checked
+itinerary stores a local `releasedFor` departure-day stamp (UTC calendar label),
+version and server check time. Hydration rejects plans without those fields,
+for a different start date or checked before release. Other booking details
+remain available. This marker is local cache hygiene. The server owns release.
+Unknown or cross-principal caches are rejected. Driver caches are unchanged.
+Already delivered copies on old or disconnected phones cannot be erased
+remotely. A withdrawal takes effect there once a compatible app reconnects.
 
 ## Additive release and rollback
 
@@ -105,12 +115,11 @@ procedure for these exact artifacts. Old retention evidence must not be reused,
 and deploying only rules without coordinating retention can pause that compactor.
 No retention rollout, scheduler, evidence or production heartbeat was changed here.
 Endpoint/rule unavailability leaves safe seed/saved details with truthful failed
-check state; it never falls back to raw records. Rollback publishes a compatible
-client build/update with the compile-time gate disabled and restores the existing
-passenger itinerary pipeline; this is not an instant remote switch. Legacy authentication seed
-data remains compatible but can be older; reconnect/sign in during rollback when
-current detail is required. Signals/endpoints are additive and may remain deployed.
-Remove the temporary legacy seed reader only after supported caches have migrated.
+check state. Passenger reads of raw itinerary records are no longer allowed.
+Keep the gated endpoint and rules in place during rollback. A compatible
+rollback must preserve the release check, cache filtering and notice filtering.
+Disabling the compile-time trip flag leaves passenger itinerary access unavailable
+while booking access remains available. Production and TestFlight require it enabled.
 
 ## Remaining staging/device smoke
 

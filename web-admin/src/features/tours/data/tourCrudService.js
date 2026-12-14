@@ -32,6 +32,8 @@ const SERVER_OWNED_TOUR_FIELDS = new Set([
   'sourceLifecycle',
   'rosterSync',
   'itinerarySource',
+  'itineraryMetadata',
+  'itineraryRelease',
   'manualPassengerCount',
   'adminMutationRevision',
   'startDateEpochMs',
@@ -265,6 +267,11 @@ export const duplicateTour = async (tourId, createdBy = 'admin') => {
     if (hasOwn(existingTour, field)) copy[field] = structuredClone(existingTour[field]);
     return copy;
   }, {});
+  // Driver edit stamps are evidence for this departure only. A reusable draft
+  // must never inherit release authority from its original driver's edit.
+  if (newTour.itinerary && typeof newTour.itinerary === 'object') {
+    for (const key of ['updatedBy', 'updatedAt', 'revision']) delete newTour.itinerary[key];
+  }
   if (newTour.startDate && !newTour.endDate) {
     const startDate = parseTourServiceDate(newTour.startDate);
     if (startDate) {

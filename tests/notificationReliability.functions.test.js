@@ -473,7 +473,7 @@ test('audience paging remains cursor-based beyond 1,000 recipients and no notifi
   const audienceSource = fs.readFileSync(path.join(__dirname, '../functions/src/domains/notifications/notificationAudiencePage.js'), 'utf8');
   const workerSource = fs.readFileSync(path.join(__dirname, '../functions/src/domains/notifications/notificationWorker.js'), 'utf8');
   const producerFiles = [
-    'broadcastFunctions.js', 'chatNotificationFunctions.js', 'itineraryNotificationFunction.js',
+    'broadcastFunctions.js', 'chatNotificationFunctions.js', 'itineraryNotificationFunction.js', 'itineraryReleasePublication.js',
     'driverTourPackNotificationFunction.js', 'safetyNotificationFunction.js', 'notificationProducerJobs.js',
     'notificationAdminFunctions.js',
   ];
@@ -483,7 +483,8 @@ test('audience paging remains cursor-based beyond 1,000 recipients and no notifi
   producerFiles.forEach((file) => {
     const source = fs.readFileSync(path.join(__dirname, '../functions/src/domains/notifications', file), 'utf8');
     assert.doesNotMatch(source, /sendPushNotificationsAsync/u, file);
-    assert.match(source, /enqueueNotificationJob|build[A-Za-z]+NotificationJob/u, file);
+    if (file === 'itineraryNotificationFunction.js') assert.match(source, /reconcileItineraryPublication\(/u, file);
+    else assert.match(source, /enqueueNotificationJob|build[A-Za-z]+NotificationJob/u, file);
   });
 });
 

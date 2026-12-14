@@ -231,6 +231,7 @@ test('passenger login projections allowlist customer data and drop operational f
     driverPhone: '07111 222333',
     itinerary: {
       title: 'Your itinerary',
+      revision: 1, updatedAt: Date.UTC(2026, 7, 23, 12), updatedBy: 'driver',
       days: [{ day: 1, content: 'Welcome', supplierReference: 'SECRET' }],
       serviceContracts: [{ price: 100 }],
     },
@@ -238,7 +239,7 @@ test('passenger login projections allowlist customer data and drop operational f
     services: [{ reference: 'SECRET' }],
     contracts: [{ price: 100 }],
     participants: { passengerUid: { email: 'hidden@example.com' } },
-  });
+  }, Date.UTC(2026, 7, 24));
 
   assert.deepEqual(Object.keys(booking).sort(), [
     'id', 'passengerNames', 'pickupDate', 'pickupLocation', 'pickupPoints', 'pickupTime',

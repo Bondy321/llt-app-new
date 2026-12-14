@@ -4,12 +4,12 @@ const { createPassengerTripController } = require('../services/passenger-trip/tr
 const { createTripCache } = require('../services/passenger-trip/tripCache');
 const { seedEnvelope, normalizeEnvelope } = require('../services/passenger-trip/tripBoundary');
 const { createTripApi } = require('../services/passenger-trip/tripApi');
-const { migrateLegacyTripSeed } = require('../services/passenger-trip/legacyTripSeed');
+const { itineraryWindow } = require('../services/passenger-trip/itineraryRelease');
 const scope = { authUid: 'synthetic-uid', principalId: `pax_v2_${'a'.repeat(32)}`,
   bookingRef: 'TEST123', tourId: 'TEST_1', sessionId: `sess_v1_${'b'.repeat(32)}` };
 const booking = { id: scope.bookingRef, tourId: scope.tourId, pickupTime: '08:00',
   passengerNames: ['Synthetic Guest'], seatNumbers: ['12'] };
-const tour = { id: scope.tourId, name: 'Synthetic Tour', driverPhone: '000000000',
+const tour = { id: scope.tourId, name: 'Synthetic Tour', driverPhone: '000000000', startDate: '02/01/1970',
   itinerary: { revision: 1, days: [{ day: 1, content: 'Published before opening itinerary' }] } };
 const deferred = () => { let resolve; let reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 const flush = async () => { for (let i = 0; i < 15; i += 1) await Promise.resolve(); };
@@ -37,9 +37,10 @@ function harness(options = {}) {
     counts: () => ({ attached, detached }) };
 }
 
-test('shared seed saves itinerary before visit; booking update replaces pickup and offline restart uses committed parts', async () => {
+test('snapshot saves released itinerary before visit; booking update replaces pickup and offline restart uses committed parts', async () => {
   const h = harness(); await h.controller.ready;
   assert.equal(h.controller.getState().parts.itinerary.persisted, true);
+  assert.equal(h.controller.getState().parts.itinerary.data, null);
   h.controller.setAvailability(true); h.drain(); await flush();
   h.calls[0].resolve(h.response(h.calls[0])); await flush();
   h.signal('booking', 1); h.signal('booking', 2); h.signal('booking', 3);
@@ -144,15 +145,89 @@ test('API attaches exactly two compact subscriptions and sends no client-selecta
   assert.deepEqual(Object.keys(body).sort(), ['expectedSessionId', 'parts', 'versions']);
 });
 
-test('legacy same-owner migration compares published revisions without creating server-check evidence', () => {
+test('old packs, login seeds and old caches cannot resurrect an unapproved plan, even after the release date', () => {
   const seed = seedEnvelope(scope, booking, tour);
-  const legacy = { tour, booking: { ...booking, stablePassengerId: scope.principalId },
-    itinerary: { revision: 5, days: [{ day: 1, content: 'Later published content' }] } };
-  const migrated = migrateLegacyTripSeed(scope, seed, legacy);
-  assert.equal(migrated.parts.itinerary.data.revision, 5);
-  assert.equal(migrated.parts.itinerary.checkedAtMs, null);
-  assert.equal(migrateLegacyTripSeed(scope, seed, { ...legacy, booking: { ...legacy.booking, stablePassengerId: 'other' } })
-    .parts.itinerary.data.revision, 1);
+  assert.equal(seed.parts.itinerary.data, null);
+  assert.equal(seed.parts.tour.data.itinerary, undefined);
+  for (const releasedFor of [undefined, 0, Date.UTC(1970, 0, 3)]) {
+    seed.parts.itinerary = { releasedFor, data: tour.itinerary, checkedAtMs: 1000, version: 'a'.repeat(64) };
+    const safe = normalizeEnvelope(seed, scope);
+    assert.equal(safe.parts.itinerary.data, null);
+    assert.equal(safe.parts.itinerary.version, null);
+    assert.equal(safe.parts.booking.data.id, booking.id);
+  }
+});
+
+test('release compares UK calendar days across DST, leap day, year boundaries and unsupported dates', () => {
+  for (const [start, release] of [
+    ['02/04/2026', '2026-03-29T23:00:00Z'],
+    ['2026-10-28', '2026-10-24T23:00:00Z'],
+    ['29/10/2026', '2026-10-26T00:00:00Z'],
+    ['2028-03-03', '2028-02-29T00:00:00Z'],
+    ['01/01/2027', '2026-12-29T00:00:00Z'],
+  ]) {
+    const now = Date.parse(release);
+    assert.equal(itineraryWindow(start, now - 1).daysLeft, 1, start);
+    assert.equal(itineraryWindow(start, now).open, true, start);
+  }
+  for (const value of [null, '31/02/2026', '2026-02-29', '01/01/26']) assert.equal(itineraryWindow(value), null);
+});
+
+test('date-only rescheduling withdraws cached content synchronously and reopens with a fresh check', async () => {
+  const h = harness(); await h.controller.ready;
+  h.controller.setAvailability(true); h.drain(); await flush();
+  h.calls[0].resolve(h.response(h.calls[0])); await flush();
+  assert.ok(h.controller.getState().parts.itinerary.data);
+  const later = { ...tour, startDate: '01/01/2030' };
+  const change = h.controller.refresh('manual', ['tour']); await flush();
+  h.calls[1].resolve(h.response(h.calls[1], { tour: later }, 'd')); await change;
+  assert.equal(h.controller.getState().parts.itinerary.data, null);
+  assert.equal((await h.cache.read(scope)).parts.itinerary.data, null);
+  assert.equal(h.controller.getState().parts.booking.data.pickupTime, '08:00');
+  const premature = h.controller.refresh('manual', ['itinerary']); await flush();
+  h.calls[2].resolve(h.response(h.calls[2])); await premature;
+  assert.equal(h.controller.getState().parts.itinerary.data, null);
+  const back = h.controller.refresh('manual', ['tour']); await flush();
+  h.calls[3].resolve(h.response(h.calls[3])); await flush(); h.drain(); await flush();
+  assert.deepEqual(h.calls[4].parts, ['itinerary']);
+  assert.equal(h.calls[4].versions.itinerary, undefined);
+  h.calls[4].resolve(h.response(h.calls[4])); await back;
+  assert.ok(h.controller.getState().parts.itinerary.data);
+  h.controller.stop();
+});
+
+test('unchanged responses preserve a checked itinerary offline and an absent response wins even with a reused version', async () => {
+  const h = harness(); await h.controller.ready;
+  h.controller.setAvailability(true); h.drain(); await flush();
+  h.calls[0].resolve(h.response(h.calls[0])); await flush();
+  for (const status of ['unchanged', 'absent']) {
+    const done = h.controller.refresh('manual', ['itinerary']); await flush();
+    h.calls.at(-1).resolve({ schemaVersion: 1, scope, checkedAtMs: 2000, parts: {
+      itinerary: { status, version: 'c'.repeat(64) },
+    } });
+    await done;
+    assert.equal(Boolean((await h.cache.read(scope)).parts.itinerary.data), status === 'unchanged');
+  }
+  h.controller.stop();
+});
+
+test('withdrawal clears an obsolete plan even if saving the replacement envelope fails', async () => {
+  const settings = { failSave: false };
+  const h = harness(settings); await h.controller.ready;
+  h.controller.setAvailability(true); h.drain(); await flush();
+  h.calls[0].resolve(h.response(h.calls[0])); await flush();
+  assert.ok((await h.cache.read(scope)).parts.itinerary.data);
+  settings.failSave = true;
+  const done = h.controller.refresh('manual', ['itinerary']); await flush();
+  h.calls[1].resolve({ schemaVersion: 1, scope, checkedAtMs: 2000, parts: {
+    itinerary: { status: 'absent', version: 'd'.repeat(64) },
+  } });
+  await done;
+  assert.equal(await h.cache.read(scope), null);
+  assert.equal(h.controller.getState().parts.itinerary.data, null);
+  assert.equal(h.controller.getState().parts.booking.data.id, booking.id);
+  assert.equal(h.controller.getState().parts.booking.persisted, false);
+  h.controller.stop();
 });
 
 test('offline/background pause detaches subscriptions, bounded retry stops after purge', async () => {

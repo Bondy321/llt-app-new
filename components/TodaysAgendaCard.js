@@ -11,6 +11,7 @@ import {
 } from '../theme';
 import { buildItineraryItems } from '../utils/itineraryPresentation';
 import { getTourDayContext } from '../services/itineraryDateParser';
+import { itineraryWindow } from '../services/passenger-trip/itineraryRelease';
 import { getTripPartPresentation } from './tour-home/TripDataStatus';
 
 const COLORS = {
@@ -28,7 +29,7 @@ const COLORS = {
 
 export default function TodaysAgendaCard({ tourData, itineraryPart, nowMs, onNudge }) {
   const dayContext = useMemo(() => {
-    if (!tourData?.startDate || !tourData?.itinerary?.days) {
+    if (!itineraryWindow(tourData?.startDate, nowMs)?.open || !tourData?.itinerary?.days) {
       return null;
     }
 

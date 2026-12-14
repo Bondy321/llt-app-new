@@ -25,6 +25,7 @@ import {
 } from './notificationPreferenceModel';
 export default function NotificationPreferencesScreen({
   appSession,
+  passengerTrip,
   onBack,
   userId,
   cacheOwnerId = userId,
@@ -61,6 +62,7 @@ export default function NotificationPreferencesScreen({
   const initialCategoryHandledRef = useRef(null);
   const notificationFeed = useNotificationFeedController({
     appSession,
+    passengerTrip,
     cacheOwnerId,
     isOnboarding,
     mountedRef,

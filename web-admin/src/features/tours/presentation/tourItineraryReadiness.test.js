@@ -10,15 +10,27 @@ import {
 } from './tourItineraryReadinessModel';
 
 describe('tour itinerary readiness', () => {
+  it('surfaces review flags ahead of a ready source and distinguishes intentionally missing details', () => {
+    expect(getTourItineraryReadiness({
+      itinerarySource: { schemaVersion: 1, status: 'ready', reviewRequired: true },
+      itinerary: { days: [{ content: 'Copied itinerary' }] },
+    }).state).toBe('conflict');
+    expect(getTourItineraryReadiness({
+      name: 'Mystery Day Trip', itinerarySource: { schemaVersion: 1, status: 'missing_source' },
+    }).state).toBe('mystery');
+  });
+
   it('recognizes the exact legacy placeholder without treating a real itinerary as placeholder-only', () => {
     const placeholder = { title: 'Tour name', days: [{ day: 1, content: 'Itinerary coming soon!' }] };
     expect(hasLegacyPlaceholderOnlyItinerary(placeholder)).toBe(true);
     expect(hasSubstantiveCustomerItinerary(placeholder)).toBe(false);
     expect(getTourItineraryReadiness({ itinerary: placeholder }).state).toBe('legacy_placeholder');
 
-    const detailed = { days: [{ day: 1, content: 'Itinerary coming soon!', activities: [{ description: 'Visit the museum' }] }] };
+    const detailed = { days: [{ day: 1, activities: [{ description: 'Visit the museum' }] }] };
     expect(hasLegacyPlaceholderOnlyItinerary(detailed)).toBe(false);
     expect(hasSubstantiveCustomerItinerary(detailed)).toBe(true);
+    const overridden = { days: [{ ...detailed.days[0], content: 'Itinerary coming soon!' }] };
+    expect(hasSubstantiveCustomerItinerary(overridden)).toBe(false);
   });
 
   it('distinguishes missing source from operator-preserved content using only importer metadata', () => {

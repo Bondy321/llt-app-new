@@ -224,13 +224,19 @@ test('actual concurrent campaign, chat, itinerary and safety pages all progress 
     if (index === 0) data.driver_device_authorizations[uid] = { schemaVersion: 1, state: 'active', driverId: 'D', sessionId, generation: 'a'.repeat(48) };
   }
   require('./helpers/seedNotificationPassengerAuthority').seedNotificationPassengerAuthority(data);
+  const { reconcileItineraryPublication } = require('../functions/src/domains/notifications/itineraryReleasePublication');
+  Object.assign(data.tours.tour, {
+    tourCode: 'T1', isActive: true, startDate: '2027-01-18',
+    itinerary: { revision: 1, updatedAt: now, updatedBy: 'D', days: [{ content: 'Synthetic schedule' }] },
+  });
   const db = createNotificationRetentionMemoryDb(data);
   const jobs = [['campaignA', 'future_tour_category_broadcast', 'marketing'], ['campaignB', 'future_tour_category_broadcast', 'marketing'],
-    ['chat', 'passenger_group_chat', 'tour'], ['itinerary', 'itinerary_change', 'tour'], ['safety', 'critical_safety', 'safety']]
+    ['chat', 'passenger_group_chat', 'tour'], ['safety', 'critical_safety', 'safety']]
     .map(([name, notificationType, audienceType]) => createNotificationJobRecord({ notificationType, audienceType,
       sourceType: 'synthetic', sourceId: name, tourId: 'tour', categoryKey: 'day_trips', nowMs: now,
       presentation: { title: name, body: 'Synthetic only' }, navigation: { syntheticJob: name } }));
   for (const item of jobs) await enqueueNotificationJob({ db, job: item });
+  await reconcileItineraryPublication({ db, tourId: 'tour', nowMs: now });
   const submitted = [];
   const expo = { chunkPushNotifications: messages => [messages], sendPushNotificationsAsync: async messages => {
     submitted.push(...messages.map(message => message.title)); return messages.map((_, index) => ({ status: 'ok', id: `ticket${submitted.length}_${index}` }));
@@ -243,7 +249,7 @@ test('actual concurrent campaign, chat, itinerary and safety pages all progress 
       queueKey: key, queueVersion: claim.entry.version, queueOwnerId: claim.ownerId, queueLeaseExpiresAtMs: claim.entry.lease.expiresAtMs });
   }
   assert.equal(submitted[0], 'safety');
-  for (const [name, expected] of [['safety', 1], ['chat', 75], ['itinerary', 75], ['campaignA', 100], ['campaignB', 100]]) {
+  for (const [name, expected] of [['safety', 1], ['chat', 75], ['Itinerary available', 75], ['campaignA', 100], ['campaignB', 100]]) {
     assert.equal(submitted.filter(value => value === name).length, expected, name);
   }
   assert.ok(jobs.filter(item => item.audienceType === 'marketing').every(item => !db.data.notification_jobs_v2[item.jobId].fanoutCompletedAtMs));

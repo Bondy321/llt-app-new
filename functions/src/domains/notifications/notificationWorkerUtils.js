@@ -35,4 +35,34 @@ const resolveFanoutStatus = (counts) => {
   return Number(counts.eligible || 0) === 0 ? 'no_recipients' : 'ticket_rejected';
 };
 
-module.exports = { mapWithConcurrency, resolveFanoutStatus };
+// Expo documents a 4 KiB payload ceiling. Keep headroom for provider-added
+// envelope fields that are not represented by the SDK message object.
+const MAX_EXPO_PAYLOAD_BYTES = 3800;
+
+/** @param {any} job @param {any} recipient @param {number} nowMs */
+const buildExpoPushMessage = (job, recipient, nowMs = Date.now()) => {
+  const policy = job.deliveryPolicy || {};
+  const message = {
+    to: recipient.token,
+    title: job.presentation.title,
+    body: job.presentation.body,
+    data: job.navigation || {},
+    sound: policy.sound || 'default',
+    priority: policy.priority || 'default',
+    channelId: policy.channelId || 'default',
+    ttl: Math.max(1, Math.floor((Number(job.expiresAtMs) - nowMs) / 1000)),
+    expiration: Math.floor(Number(job.expiresAtMs) / 1000),
+    ...(policy.interruptionLevel ? { interruptionLevel: policy.interruptionLevel } : {}),
+    ...(policy.collapseId ? { collapseId: policy.collapseId } : {}),
+    ...(policy.androidTag ? { tag: policy.androidTag } : {}),
+    ...(policy.iosThreadId ? { threadId: policy.iosThreadId } : {}),
+  };
+  if (Buffer.byteLength(JSON.stringify(message), 'utf8') > MAX_EXPO_PAYLOAD_BYTES) {
+    const error = new Error('Notification payload exceeds provider size limit');
+    error.code = 'MessageTooBig';
+    throw error;
+  }
+  return message;
+};
+
+module.exports = { MAX_EXPO_PAYLOAD_BYTES, buildExpoPushMessage, mapWithConcurrency, resolveFanoutStatus };

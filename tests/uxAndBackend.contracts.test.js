@@ -185,8 +185,8 @@ test('Static contract: tour metadata writes stay least-privilege', () => {
   assert.doesNotMatch(tourRules['.read'], /tour_access_grants/);
   assert.match(tourRules['.read'], /app_sessions/);
   assert.match(tourRules['.read'], /assigned_drivers/);
-  assert.match(tourRules.itinerary['.read'], /app_sessions/);
-  assert.match(tourRules.itinerary['.read'], /participants\/' \+ auth\.uid \+ '\/sessionId/);
+  // Drivers inherit the operational tour grant. Passengers need a server snapshot.
+  assert.equal(tourRules.itinerary['.read'], false);
   assert.match(tourRules.driverLocation['.read'], /participants\/' \+ auth\.uid/);
   assert.equal(tourRules.driver_itinerary['.read'], undefined);
   assert.match(rules.rules.bookings.$bookingRef['.read'], /assigned_drivers/);

@@ -376,7 +376,7 @@ export default function ToursManagerView(props) {
                   <Table.Th>Dates</Table.Th>
                   <Table.Th>Driver</Table.Th>
                   <Table.Th>Passengers</Table.Th>
-                  <Table.Th>Itinerary</Table.Th>
+                  <Table.Th>Itinerary source</Table.Th>
                   <Table.Th>Status</Table.Th>
                   <Table.Th>Driver pack</Table.Th>
                   <Table.Th>Live operations</Table.Th>

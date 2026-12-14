@@ -34,6 +34,8 @@ test('synthetic source changes cross real active-session endpoint, shared contro
   set(`bookings/${scope.bookingRef}/pickupDate`, tripDate);
   set(`tours/${scope.tourId}/startDate`, tripDate);
   set(`tours/${scope.tourId}/endDate`, tripDate);
+  set(`tours/${scope.tourId}/itinerary/updatedBy`, 'driver');
+  set(`tours/${scope.tourId}/itinerary/updatedAt`, now);
   const session = buildPassengerSessionRecord({ authUid: scope.authUid, principalId: scope.principalId,
     tourId: scope.tourId, sessionId: scope.sessionId, nowMs: now, expiresAtMs: now + 60000 });
   set(`app_sessions/${scope.authUid}`, session);
@@ -99,7 +101,8 @@ test('synthetic source changes cross real active-session endpoint, shared contro
   await handlePassengerTripTourSignal({ db, part: 'tour', event: { params: { tourId: scope.tourId },
     data: { before: snapshot(oldPhone), after: snapshot('+44 7000 000099') } } });
   const oldItinerary = get(`tours/${scope.tourId}/itinerary`);
-  const newItinerary = { revision: 2, days: [{ day: 1, content: 'Revised published excursion' }] };
+  const newItinerary = { revision: 2, updatedBy: 'driver', updatedAt: now + 1,
+    days: [{ day: 1, content: 'Revised published excursion' }] };
   set(`tours/${scope.tourId}/itinerary`, newItinerary);
   await handlePassengerTripTourSignal({ db, part: 'itinerary', event: { params: { tourId: scope.tourId },
     data: { before: snapshot(oldItinerary), after: snapshot(newItinerary) } } });

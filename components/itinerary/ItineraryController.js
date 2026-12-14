@@ -1,27 +1,31 @@
-// screens/ItineraryScreen.js
 import ItineraryView, { ItineraryLoadingView } from './ItineraryView';
+import ItineraryReleaseView from './ItineraryReleaseView';
 import createItineraryEditActions from './itineraryEditActions';
 import useItineraryRenderers from './useItineraryRenderers';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import {
-  Platform,
-  LayoutAnimation,
-  UIManager,
-  Animated
-} from 'react-native';
+import { Platform, LayoutAnimation, UIManager, Animated } from 'react-native';
 import { getTourItinerary } from '../../services/bookingServiceRealtime';
 import { subscribeToItinerary } from '../../services/itineraryRealtimeService';
 import offlineSyncService from '../../services/offlineSyncService';
 import logger from '../../services/loggerService';
 const { parseSupportedStartDate, getTourDayContext } = require('../../services/itineraryDateParser');
-const {
-  ITINERARY_DATA_SOURCE,
-} = require('../../utils/itinerarySyncPresentation');
-const {
-  createItineraryContentSignature,
-  normalizeItineraryDocument,
-} = require('../../services/itineraryService');
+const { itineraryAvailability } = require('../../services/passenger-trip/itineraryRelease');
+const { ITINERARY_DATA_SOURCE } = require('../../utils/itinerarySyncPresentation');
+const { createItineraryContentSignature, normalizeItineraryDocument } = require('../../services/itineraryService');
+
 export default function ItineraryController(props) {
+  // The passenger route can also open directly from a notification. Never
+  // mount the driver's raw listener, cache, search or editor while waiting.
+  if (!props.isDriver) {
+    const { startDate, tourName, passengerTrip, isConnected, onBack } = props;
+    const availability = itineraryAvailability({
+      startDate, tourName, isConnected, nowMs: passengerTrip?.nowMs, part: passengerTrip?.parts?.itinerary,
+    });
+    if (availability.status !== 'available') {
+      return <ItineraryReleaseView availability={availability} onBack={onBack} onBooking={props.onBooking}
+        tourName={tourName} refresh={passengerTrip?.refresh} />;
+    }
+  }
   const key = JSON.stringify([props.tourId, props.offlineCacheOwnerId, Boolean(props.isDriver)]);
   return <TourItinerary key={key} {...props} />;
 }

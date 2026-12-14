@@ -68,7 +68,9 @@ const clearCompletedFanoutPointer = (jobRef, queueKey, nowMs) => transactExistin
   return { ...current, queueKind: null, queueKey: null, queueVersion: Number(current.queueVersion || 0) + 1 };
 });
 
-const expireLeasedNotificationJob = async ({ db, jobRef, job, leaseOwnerId, nowMs, syncSourceStatus, publishCriticalWarning }) => {
+const expireLeasedNotificationJob = async ({
+  db, jobRef, job, leaseOwnerId, nowMs, syncSourceStatus, publishCriticalWarning, releaseWithdrawn = false,
+}) => {
   const fenced = { status: 'retention_fenced', fanoutComplete: false, replayed: true };
   if (!(await renewNotificationJobSubmissionFence({
     jobRef, leaseOwnerId, nowMs, requiredStatus: 'fanout_in_progress',
@@ -78,7 +80,11 @@ const expireLeasedNotificationJob = async ({ db, jobRef, job, leaseOwnerId, nowM
     || (leaseOwnerId && renewedJob.lease?.ownerId !== leaseOwnerId)
     || isNotificationLifecycleRetentionFenced(renewedJob, nowMs)) return fenced;
   const completedAtMs = Number(job.completedAtMs || nowMs);
-  const patch = { status: 'expired', lease: null, completedAtMs, updatedAtMs: nowMs };
+  const patch = {
+    status: 'expired', lease: null, completedAtMs, updatedAtMs: nowMs,
+    ...(releaseWithdrawn && !renewedJob.pageSequence && !renewedJob.attemptCount
+      && !renewedJob.attemptAccounting ? { releaseWithdrawnBeforeFanout: true } : {}),
+  };
   await transitionQueuedRecord(db, { targetPath: `notification_jobs_v2/${job.jobId}`,
     current: renewedJob, patch, targetId: job.jobId });
   await finalizeAndScheduleCompletedFanout(db, { ...renewedJob, ...patch }, nowMs, syncSourceStatus, publishCriticalWarning);

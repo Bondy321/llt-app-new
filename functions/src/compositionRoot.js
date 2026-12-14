@@ -2,6 +2,7 @@
 
 const administration = require('./domains/administration/administrationFunctions');
 const { mutateTour } = require('./domains/administration/tourMutationFunction');
+const { manageItineraryRelease } = require('./domains/administration/itineraryReviewFunction');
 const adminDashboard = require('./domains/admin-dashboard/dashboardProjectionFunctions');
 const coachTracking = require('./domains/admin-dashboard/coachTrackingFunctions');
 const accountDeletion = require('./domains/account-deletion/accountDeletionFunctions');
@@ -34,14 +35,17 @@ const notificationDevices = require('./domains/notifications/notificationDeviceF
 const notificationAdmin = require('./domains/notifications/notificationAdminFunctions');
 const notificationMarketingAudience = require('./domains/notifications/notificationMarketingAudienceProjection');
 const safetyNotifications = require('./domains/notifications/safetyNotificationFunction');
-const passengerTrip = require('./domains/passenger-trip/public');
+const passengerTripDomain = require('./domains/passenger-trip/public');
+const passengerTrip = passengerTripDomain.createPassengerTripSignalFunctions({
+  reconcileItinerary: itineraryNotifications.reconcileItineraryPublication,
+});
 const passengerAuth = require('./domains/passenger-auth/passengerLoginFunction');
 const safety = require('./domains/safety/safetyFunction');
 const testableRegistry = require('./testableRegistry');
 
 module.exports = {
   staffDeviceEnrolment: staffEnrolment.staffDeviceEnrolment,
-  getPassengerTripSnapshot: passengerTrip.getPassengerTripSnapshot,
+  getPassengerTripSnapshot: passengerTripDomain.getPassengerTripSnapshot,
   projectPassengerTripBooking: passengerTrip.projectPassengerTripBooking,
   projectPassengerTripItinerary: passengerTrip.projectPassengerTripItinerary,
   projectPassengerTripTourName: passengerTrip.projectPassengerTripTourName,
@@ -108,6 +112,7 @@ module.exports = {
   createGroupPhotoChatMessage: groupMedia.createGroupPhotoChatMessage,
   createManualPassengerBooking: administration.createManualPassengerBooking,
   mutateTour,
+  manageItineraryRelease,
   deleteGroupPhoto: groupMedia.deleteGroupPhoto,
   deletePrivatePhoto: privateMedia.deletePrivatePhoto,
   deleteTourData: administration.deleteTourData,
@@ -143,6 +148,14 @@ module.exports = {
   sendDriverTourPackChangeNotification: driverTourPackNotifications.sendDriverTourPackChangeNotification,
   sendInternalChatNotification: chatNotifications.sendInternalChatNotification,
   sendItineraryNotification: itineraryNotifications.sendItineraryNotification,
+  reconcileItineraryDecision: itineraryNotifications.reconcileItineraryDecision,
+  reconcileItinerarySource: itineraryNotifications.reconcileItinerarySource,
+  reconcileItineraryMetadata: itineraryNotifications.reconcileItineraryMetadata,
+  reconcileItineraryNotes: itineraryNotifications.reconcileItineraryNotes,
+  reconcileItineraryLifecycle: itineraryNotifications.reconcileItineraryLifecycle,
+  reconcileItineraryDate: itineraryNotifications.reconcileItineraryDate,
+  reconcileItineraryRoster: itineraryNotifications.reconcileItineraryRoster,
+  releasePassengerItineraries: itineraryNotifications.releasePassengerItineraries,
   sendSafetyAlertNotification: safetyNotifications.sendSafetyAlertNotification,
   setDriverLoginPolicy: driverDevicePolicy.setDriverLoginPolicy,
   setLiveStateRollout: liveStateRollout.setLiveStateRollout,

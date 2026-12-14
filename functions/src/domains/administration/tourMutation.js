@@ -52,7 +52,8 @@ function validateTourMutation({ tourId, values, existing = null }) {
   const start = parseStrictDateOnly(merged.startDate); const end = parseStrictDateOnly(merged.endDate);
   if (!start || !end || end.date < start.date) fail('INVALID_TOUR_DATES');
   validateChangedContent({ merged, existing, values });
-  return { ...values, startDate: start.uk, endDate: end.uk, startDateEpochMs: start.date.getTime(), endDateEpochMs: end.date.getTime() };
+  return { ...values, startDate: start.uk, endDate: end.uk, startDateISO: start.iso, endDateISO: end.iso,
+    startDateEpochMs: start.date.getTime(), endDateEpochMs: end.date.getTime() };
 }
 
 async function applyTourMutation({ db, tourId, mode, values, expectedRevision, owner = randomUUID(), commit = commitTourPublication }) {
