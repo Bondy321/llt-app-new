@@ -51,7 +51,7 @@ const report = tourId => ({ schemaVersion: 1, reportId: `scope_report_${tourId}`
 const readPaths = tourId => [
   `passenger_trip_signals/v1/bookings/${BOOKING}`, `passenger_trip_signals/v1/tours/${tourId}`,
   `tour_manifests/${tourId}/bookings/${BOOKING}`, `tours/${tourId}/driverLocation`,
-  `tours/${tourId}/participants/${UID}`, `tours/${tourId}/itinerary`, `tours/${tourId}/liveTracking/${UID}`,
+  `tours/${tourId}/participants/${UID}`, `tours/${tourId}/liveTracking/${UID}`,
   `chats/${tourId}`, `group_tour_photos/${tourId}`, `private_tour_photos/${tourId}/${PRINCIPAL}`,
   `broadcasts/${tourId}`, `tour_notifications/${tourId}`, `notification_read_state/${tourId}/${PRINCIPAL}`,
   `content_reports/seeded_report_${tourId}`,
@@ -129,6 +129,7 @@ test.after(async () => env?.cleanup());
 test('the active canonical source passenger can use every inventoried native read/write boundary', async () => {
   const db = client();
   for (const key of readPaths(OLD)) await allow(db.ref(key).get(), key);
+  await assertFails(db.ref(`tours/${OLD}/itinerary`).get());
   for (const [key, value] of writes(OLD)) await allow(db.ref(key).set(value), key);
   for (const key of [`chats/${OLD}/messages/seeded`, `chats/${OLD}/lastRead/${PRINCIPAL}`,
     `chat_presence_sessions/group/${SID}`, `chat_typing_sessions/group/${SID}`, `tours/${OLD}/liveTracking/${UID}`]) {
@@ -159,6 +160,7 @@ for (const [name, patch] of [
   const oldManifest = await readValue(`tour_manifests/${OLD}/bookings/${BOOKING}`);
   await adminWrite(patch);
   for (const key of readPaths(OLD)) await assertFails(db.ref(key).get());
+  await assertFails(db.ref(`tours/${OLD}/itinerary`).get());
   for (const [key, value] of writes(OLD)) {
     await assertFails(db.ref(key).set(value));
     await assertFails(db.ref(key).remove());
@@ -180,6 +182,7 @@ test('fresh destination authority restores native scope and cannot mutate retain
     [`booking_access_grants/${BOOKING}/${UID}/tourId`]: NEXT,
     ...passengerAuthorityUpdates({ uid: UID, tourId: NEXT, principalId: PRINCIPAL, bookingRef: BOOKING }) });
   for (const key of readPaths(NEXT)) await allow(db.ref(key).get(), key);
+  for (const tid of [OLD, NEXT]) await assertFails(db.ref(`tours/${tid}/itinerary`).get());
   for (const [key, value] of writes(NEXT)) await allow(db.ref(key).set(value), key);
   await assertFails(db.ref(`chats/${OLD}`).get());
   await assertFails(db.ref(`chats/${OLD}/messages/seeded`).remove());
@@ -190,6 +193,7 @@ test('legacy/manual bookings retain established passenger behavior and transferr
   await adminWrite({ [`bookings/${BOOKING}/sourceRoster`]: null, [`bookings/${BOOKING}/loginEligible`]: true,
     [`bookings/${BOOKING}/source`]: 'web-admin-manual' });
   await assertSucceeds(client().ref(`chats/${OLD}`).get());
+  await assertFails(client().ref(`tours/${OLD}/itinerary`).get());
   await assertSucceeds(client().ref(`chats/${OLD}/messages/new_legacy`).set(message('new_legacy')));
   await adminWrite({ [`bookings/${BOOKING}/sourceRoster`]: { schemaVersion: 1, state: 'active' },
     [`bookings/${BOOKING}/tourId`]: NEXT });
