@@ -31,7 +31,7 @@ LLT is a production-oriented monorepo for Loch Lomond Travel:
 High-level data flow:
 
 ```text
-Scheduled 7am operational CSV reports in Gmail
+Scheduled 07:00, 12:00 and 16:00 UK operational CSV reports in Gmail
   -> llt-app-sync Python Cloud Run job (full TourPax roster + source enrichment)
      -> Firebase Realtime Database
         -> Mobile app

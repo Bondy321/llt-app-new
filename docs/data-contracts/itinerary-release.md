@@ -17,6 +17,11 @@ on demand even if the hourly notification sweep is late.
 
 The server reads the exact departure and never accepts a release date or role
 from the client. A valid active tour and substantive passenger days are required.
+The importer accepts UK 07:00, 12:00 and 16:00 reports. When any of
+itinerarySource, sourceLifecycle or rosterSync carries reportHour, all three
+must agree on the integer hour and date. A mixed snapshot is transient. The
+hour is excluded from staff review and notification content identity.
+Older records with no hours retain their existing morning-only policy.
 The active source, roster and ready letter must have matching report dates and
 managed source/content hashes. A managed report must come from preparation week,
 at least as recent as the previous UK day during preparation, or D-4 once the

@@ -45,6 +45,29 @@ test('login and snapshots unlock together at London midnight, including BST and 
   assert.equal(londonDay(Date.parse('2026-03-29T23:00:00Z')), '2026-03-30');
 });
 
+test('release requires one consistent import and identical later slots preserve review and notification identity', () => {
+  const tour = fixture();
+  const morning = evaluate(tour, midnight);
+  for (const hour of [7, 12, 16]) {
+    for (const field of ['itinerarySource', 'sourceLifecycle', 'rosterSync']) tour[field].reportHour = hour;
+    const next = evaluate(tour, midnight);
+    assert.equal(next.released, true);
+    assert.equal(next.revision, morning.revision);
+    for (const field of ['itinerarySource', 'sourceLifecycle', 'rosterSync']) {
+      for (const wrong of [hour === 7 ? 12 : 7, String(hour), null, undefined, 13]) {
+        const mixed = { ...tour, [field]: { ...tour[field], reportHour: wrong } };
+        const pending = evaluate(mixed, midnight);
+        assert.equal(pending.transient, true);
+        assert.equal(pending.canApprove, false);
+        assert.equal(pending.itinerary, null);
+        assert.equal(buildPassengerSafeTour('A', mixed, midnight).itinerary, undefined);
+      }
+    }
+  }
+  tour.rosterSync.reportDate = '2026-06-29';
+  assert.equal(evaluate(tour, midnight).transient, true);
+});
+
 test('managed hash compatibility includes integer keys above nine and v1 omitted warnings', () => {
   assert.equal(managedHash({ days: Array.from({ length: 13 }, (_, i) => ({ day: i + 1, content: 'x' })) }, 2),
     'd3348cf489271f164a40614264d6cceb5d9c4e39a6113135daeca7f63f5d8284');
