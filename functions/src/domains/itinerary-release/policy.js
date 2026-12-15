@@ -51,6 +51,15 @@ function decisionFor(control, content) {
   return control.mode === 'approved' && control.revision === content ? 'approved' : 'stale';
 }
 
+// A date alone was sufficient for the original morning-only publisher.
+function consistentImport(tour) {
+  const parts = [tour.itinerarySource, tour.rosterSync, tour.sourceLifecycle];
+  if (!parts.some(part => part && Object.hasOwn(part, 'reportHour'))) return true;
+  const hour = tour.itinerarySource?.reportHour;
+  return [7, 12, 16].includes(hour) && parts.every(part => part?.reportHour === hour
+    && part.reportDate === tour.itinerarySource.reportDate && Boolean(part.reportDate));
+}
+
 function isVerified(tour, startDate, today) {
   const source = tour.itinerarySource;
   const report = calendarDate(source?.reportDate);
@@ -98,7 +107,7 @@ function evaluateItineraryRelease(tour, nowMs = Date.now()) {
   const today = londonDay(nowMs);
   const { startDate, endDate, daysUntilStart, valid } = releaseDates(tour, today);
   const active = tour.isActive === true && (!tour.sourceLifecycle || tour.sourceLifecycle.status === 'active');
-  const transient = Boolean(tour.rosterSync && tour.rosterSync.state !== 'ready');
+  const transient = Boolean(tour.rosterSync && tour.rosterSync.state !== 'ready') || !consistentImport(tour);
   const sourceStatus = tour.itinerarySource?.status || '';
   const pending = sourceStatus === 'pending_generation';
   const conflict = Boolean(tour.itinerarySource?.reviewRequired);
